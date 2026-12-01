@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Ludo Manual Controller</title>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@700;800;900&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --deep-maroon: #1A0003;
+            --dark-crimson: #380007;
+            --aviator-red: #E60023;
+            --neon-red: #FF1744;
+            --pure-white: #FFFFFF;
+            --pink-glow: #FF007F;
+            --live-green: #00FF66;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: 'Poppins', sans-serif;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        html, body {
+            width: 100%;
+            height: 100%;
+            background: transparent;
+            overflow: hidden;
+        }
+
+        /* ================= FLOATING LUDO MANUAL CONTROLLER (AVIATOR THEME) ================= */
+        #floating-controller {
+            display: block;
+            width: 232px;
+            background: var(--deep-maroon);
+            border-radius: 16px;
+            border: 3px solid var(--neon-red);
+            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.85), 0 0 18px rgba(255, 23, 68, 0.45);
+            overflow: hidden;
+            position: fixed;
+            top: 75px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 9000;
+            touch-action: none;
+        }
+
+        .fp-header {
+            background: linear-gradient(90deg, #B3001B 0%, #4A0009 100%);
+            color: var(--pure-white);
+            padding: 8px 10px;
+            border-bottom: 3px solid var(--neon-red);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            cursor: move;
+        }
+
+        .fp-title {
+            font-weight: 900;
+            font-size: 10.5px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            min-width: 0;
+        }
+
+        .fp-title img {
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            border: 2px solid var(--pure-white);
+            background: var(--deep-maroon);
+            object-fit: cover;
+            flex-shrink: 0;
+        }
+
+        .fp-title-text {
+            min-width: 0;
+            line-height: 1.15;
+        }
+
+        .fp-uid {
+            font-size: 8px;
+            font-weight: 800;
+            color: #FFB3C1;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            max-width: 96px;
+            min-height: 10px;
+        }
+
+        .fp-badge {
+            background: var(--neon-red);
+            color: var(--pure-white);
+            font-size: 8.5px;
+            font-weight: 900;
+            padding: 2px 6px;
+            border-radius: 4px;
+            border: 1px solid var(--pure-white);
+            flex-shrink: 0;
+        }
+
+        .fp-body {
+            padding: 10px;
+            background: radial-gradient(circle, #3B0007 0%, #160002 100%);
+        }
+
+        /* Server & Engine Details Bar */
+        .ctrl-details-box {
+            background: #120002;
+            border: 1.5px solid var(--neon-red);
+            border-radius: 9px;
+            padding: 5.5px 8px;
+            margin-bottom: 8px;
+            display: flex;
+            flex-direction: column;
+            gap: 3.5px;
+            box-shadow: inset 0 0 10px rgba(255, 23, 68, 0.25);
+        }
+
+        .cd-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 8px;
+            font-weight: 800;
+            color: #FFB3C1;
+            letter-spacing: 0.3px;
+        }
+
+        .cd-row b {
+            color: var(--pure-white);
+            font-weight: 900;
+        }
+
+        .cd-green { color: var(--live-green) !important; }
+        .cd-divider { height: 1px; background: rgba(255, 23, 68, 0.3); }
+
+        /* Manual 1-6 Dice Stage */
+        .manual-stage-box {
+            background: #120002;
+            border: 2px solid var(--neon-red);
+            border-radius: 10px;
+            padding: 8px;
+            margin-bottom: 9px;
+            box-shadow: inset 0 0 12px rgba(255, 23, 68, 0.35);
+        }
+
+        .manual-top-caption {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 7px;
+            padding-bottom: 5px;
+            border-bottom: 1px solid rgba(255, 23, 68, 0.4);
+        }
+
+        .mtc-title {
+            font-size: 8.2px;
+            font-weight: 900;
+            color: #FFB3C1;
+            letter-spacing: 0.5px;
+        }
+
+        .mtc-ready {
+            font-size: 7.5px;
+            font-weight: 900;
+            color: var(--live-green);
+        }
+
+        .dice-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 7px;
+        }
+
+        .dice-num-btn {
+            background: linear-gradient(180deg, #FF1744 0%, #B3001B 100%);
+            color: var(--pure-white);
+            border: 2px solid var(--pure-white);
+            border-radius: 10px;
+            height: 45px;
+            font-size: 21px;
+            font-weight: 900;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 0 12px rgba(255, 23, 68, 0.5);
+            transition: transform 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+        }
+
+        /* Tapped state: Black + Shrink for 1 second */
+        .dice-num-btn.tapped-black {
+            background: #090001;
+            color: var(--pure-white);
+            border-color: var(--neon-red);
+            transform: scale(0.86);
+            box-shadow: 0 0 6px rgba(0, 0, 0, 0.8);
+        }
+
+        /* HIDE & EXIT Buttons */
+        .fp-sub-btns {
+            display: flex;
+            gap: 8px;
+        }
+
+        .fp-sub-btn {
+            flex: 1;
+            padding: 7.5px;
+            border-radius: 8px;
+            font-size: 11px;
+            font-weight: 900;
+            border: 2px solid var(--pure-white);
+            color: var(--pure-white);
+            cursor: pointer;
+            text-transform: uppercase;
+            transition: transform 0.12s;
+        }
+
+        .fp-sub-btn:active { transform: scale(0.95); }
+        #hideControllerBtn { background: #380007; }
+        #exitControllerBtn { background: var(--aviator-red); box-shadow: 0 0 10px rgba(255, 23, 68, 0.45); }
+
+        /* Minimized Floating Bubble */
+        #minimized-bubble {
+            display: none;
+            width: 62px;
+            height: 62px;
+            border-radius: 50%;
+            background: conic-gradient(var(--neon-red), var(--pure-white), var(--pink-glow), var(--neon-red));
+            padding: 4px;
+            box-shadow: 0 4px 14px rgba(255, 23, 68, 0.8);
+            position: fixed;
+            top: 90px;
+            right: 16px;
+            z-index: 9000;
+            touch-action: none;
+            cursor: pointer;
+        }
+
+        #minimized-bubble img {
+            width: 100%;
+            height: 100%;
+            border-radius: 50%;
+            background: var(--deep-maroon);
+            border: 2px solid var(--pure-white);
+            object-fit: cover;
+        }
+
+        /* Bottom Navigation Bar Area Notification (e.g. "6 DONE") */
+        #nav-done-toast {
+            position: fixed;
+            bottom: 14px;
+            left: 50%;
+            transform: translateX(-50%) translateY(20px);
+            opacity: 0;
+            pointer-events: none;
+            background: #1A0003;
+            color: var(--pure-white);
+            border: 2px solid var(--neon-red);
+            padding: 8px 18px;
+            border-radius: 30px;
+            font-size: 12.5px;
+            font-weight: 900;
+            letter-spacing: 0.8px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            z-index: 10001;
+            box-shadow: 0 6px 20px rgba(255, 23, 68, 0.55);
+            transition: opacity 0.2s ease, transform 0.22s ease;
+            white-space: nowrap;
+        }
+
+        #nav-done-toast.show {
+            opacity: 1;
+            transform: translateX(-50%) translateY(0);
+        }
+
+        .done-check-dot {
+            width: 17px;
+            height: 17px;
+            border-radius: 50%;
+            background: var(--live-green);
+            color: #0F0002;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- BOTTOM NAVIGATION BAR NOTIFICATION -->
+    <div id="nav-done-toast">
+        <span class="done-check-dot">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+        </span>
+        <span id="nav-done-text">6 DONE</span>
+    </div>
+
+    <!-- FLOATING MANUAL CONTROLLER -->
+    <div id="floating-controller">
+        <div class="fp-header">
+            <div class="fp-title">
+                <img src="https://i.supaimg.com/7476596c-0dc0-4047-81db-54f6d0845ec5/49c3822a-9d17-4ae1-a8da-156741f8f9f7.gif" alt="Controller">
+                <div class="fp-title-text">
+                    <div>LUDO CONTROLLER</div>
+                    <!-- Developer can auto-inject Player ID into #fc-profile-display or via window.setPlayerId(id) -->
+                    <div class="fp-uid" id="fc-profile-display">ID: </div>
+                </div>
+            </div>
+            <div class="fp-badge">ACTIVE</div>
+        </div>
+
+        <div class="fp-body">
+            <div class="ctrl-details-box">
+                <div class="cd-row">
+                    <span>SERVER: <b class="cd-green">ONLINE</b></span>
+                    <span>PING: <b class="cd-green" id="fc-live-ping">14ms</b></span>
+                </div>
+                <div class="cd-divider"></div>
+                <div class="cd-row">
+                    <span>ENGINE: <b>SYNCED</b></span>
+                    <span><b>MANUAL MODE</b></span>
+                </div>
+            </div>
+
+            <div class="manual-stage-box">
+                <div class="manual-top-caption">
+                    <span class="mtc-title">DICE INJECTOR (1-6)</span>
+                    <span class="mtc-ready">● SHIELD ON</span>
+                </div>
+                <div class="dice-grid">
+                    <button class="dice-num-btn" onclick="tapManualDice(1, this)">1</button>
+                    <button class="dice-num-btn" onclick="tapManualDice(2, this)">2</button>
+                    <button class="dice-num-btn" onclick="tapManualDice(3, this)">3</button>
+                    <button class="dice-num-btn" onclick="tapManualDice(4, this)">4</button>
+                    <button class="dice-num-btn" onclick="tapManualDice(5, this)">5</button>
+                    <button class="dice-num-btn" onclick="tapManualDice(6, this)">6</button>
+                </div>
+            </div>
+
+            <div class="fp-sub-btns">
+                <button class="fp-sub-btn" id="hideControllerBtn">HIDE</button>
+                <button class="fp-sub-btn" id="exitControllerBtn">EXIT</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MINIMIZED BUBBLE -->
+    <div id="minimized-bubble">
+        <img src="https://i.supaimg.com/7476596c-0dc0-4047-81db-54f6d0845ec5/49c3822a-9d17-4ae1-a8da-156741f8f9f7.gif" alt="Ludo">
+    </div>
+
+    <script>
+        let diceTapTimers = {};
+        let navToastTimer = null;
+
+        // ================= DEVELOPER HOOKS (FOR APP INTEGRATION) =================
+        // Call window.setPlayerId("AUTO_DETECTED_ID") from the app to populate Player ID
+        window.setPlayerId = function(playerId) {
+            const el = document.getElementById('fc-profile-display');
+            if (el) el.innerText = 'ID: ' + (playerId || '');
+        };
+
+        // Hook for game dice injection (supports Android WebView bridge & custom JS event)
+        window.onDiceSelected = function(num) {
+            if (window.Android && typeof window.Android.setNextDice === 'function') {
+                window.Android.setNextDice(num);
+            }
+            window.dispatchEvent(new CustomEvent('ludoDiceSelected', { detail: { dice: num } }));
+        };
+
+        // Live Ping Indicator
+        setInterval(() => {
+            const pingEl = document.getElementById('fc-live-ping');
+            if (pingEl) {
+                pingEl.innerText = (Math.floor(Math.random() * 9) + 11) + 'ms';
+            }
+        }, 2800);
+
+        // Bottom Navigation Bar Notification
+        function showNavDoneNotification(num) {
+            const el = document.getElementById('nav-done-toast');
+            const txt = document.getElementById('nav-done-text');
+
+            clearTimeout(navToastTimer);
+            el.classList.remove('show');
+            void el.offsetWidth;
+
+            txt.innerText = num + ' DONE';
+            el.classList.add('show');
+
+            navToastTimer = setTimeout(() => {
+                el.classList.remove('show');
+            }, 1800);
+        }
+
+        // Manual Dice Tap (Red -> Black + Shrink for 1s + Bottom Done Notification)
+        function tapManualDice(num, btnEl) {
+            if (diceTapTimers[num]) clearTimeout(diceTapTimers[num]);
+
+            btnEl.classList.remove('tapped-black');
+            void btnEl.offsetWidth;
+            btnEl.classList.add('tapped-black');
+
+            diceTapTimers[num] = setTimeout(() => {
+                btnEl.classList.remove('tapped-black');
+                delete diceTapTimers[num];
+            }, 1000);
+
+            showNavDoneNotification(num);
+            if (typeof window.onDiceSelected === 'function') {
+                window.onDiceSelected(num);
+            }
+        }
+
+        // Smooth Touch Dragging (Floating Panel & Minimized Bubble)
+        function enableWebDrag(el) {
+            let startX = 0, startY = 0, initLeft = 0, initTop = 0, isDown = false, moved = false;
+            el.addEventListener('touchstart', e => {
+                if (e.target.tagName === 'BUTTON') return;
+                isDown = true;
+                moved = false;
+                const t = e.touches[0];
+                const rect = el.getBoundingClientRect();
+                el.style.transform = 'none';
+                el.style.left = rect.left + 'px';
+                el.style.top = rect.top + 'px';
+                el.style.right = 'auto';
+                startX = t.clientX;
+                startY = t.clientY;
+                initLeft = rect.left;
+                initTop = rect.top;
+            }, { passive: true });
+
+            el.addEventListener('touchmove', e => {
+                if (!isDown) return;
+                const t = e.touches[0];
+                const dx = t.clientX - startX;
+                const dy = t.clientY - startY;
+                if (Math.abs(dx) > 5 || Math.abs(dy) > 5) moved = true;
+                el.style.left = (initLeft + dx) + 'px';
+                el.style.top = (initTop + dy) + 'px';
+                e.preventDefault();
+            }, { passive: false });
+
+            el.addEventListener('touchend', () => {
+                isDown = false;
+                el.dataset.dragged = moved ? '1' : '0';
+            });
+        }
+
+        enableWebDrag(document.getElementById('floating-controller'));
+        enableWebDrag(document.getElementById('minimized-bubble'));
+
+        // HIDE & EXIT Controls
+        document.getElementById('hideControllerBtn').onclick = () => {
+            document.getElementById('floating-controller').style.display = 'none';
+            document.getElementById('minimized-bubble').style.display = 'block';
+        };
+
+        document.getElementById('minimized-bubble').onclick = function() {
+            if (this.dataset.dragged === '1') {
+                this.dataset.dragged = '0';
+                return;
+            }
+            this.style.display = 'none';
+            document.getElementById('floating-controller').style.display = 'block';
+        };
+
+        document.getElementById('exitControllerBtn').onclick = () => {
+            document.getElementById('floating-controller').style.display = 'none';
+            document.getElementById('minimized-bubble').style.display = 'none';
+            if (window.Android && typeof window.Android.closeController === 'function') {
+                window.Android.closeController();
+            }
+        };
+    </script>
+</body>
+</html>

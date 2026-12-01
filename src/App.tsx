@@ -921,8 +921,11 @@ export default function App() {
             onShowToast={showToast}
           />
         ) : (
-          /* 3. MAIN LOBBY & BOTTOM TABS */
-          <>
+          /* 3. MAIN LOBBY & BOTTOM TABS — Full edge-to-edge crop removing the top 5.1% status bar gap and bottom 1.5% nav gap so Coins/Diamonds Top Bar sits flush at the very top of the mobile screen! */
+          <div
+            style={{ top: '-5.35%', height: '106.95%' }}
+            className="absolute inset-x-0 w-full overflow-hidden"
+          >
             {activeTab === 'home' && (
               <div className="relative w-full h-full">
                 {/* 100% Authentic Ludo King Home Screen with ALL Live Micro-Animations (261KB ultra-light loop from user video 00:14-00:20) */}
@@ -1240,11 +1243,16 @@ export default function App() {
                 title="SOCIAL"
               />
             </div>
-          </>
+          </div>
         )}
 
-        {/* MODALS & POPUPS */}
-        {activeModal === 'profile' && (
+        {/* MODALS & POPUPS (Matching full edge-to-edge crop so TopBarOverlay sits flush at the very top of mobile screen) */}
+        {activeModal && (
+          <div
+            style={{ top: '-5.35%', height: '106.95%' }}
+            className="absolute inset-x-0 w-full z-40 overflow-hidden"
+          >
+            {activeModal === 'profile' && (
           <ProfileModal
             user={user}
             onClose={() => {
@@ -1439,6 +1447,8 @@ export default function App() {
               })
             }
           />
+        )}
+          </div>
         )}
 
         {/* FIRST-TIME PLAYER REGISTRATION MODAL (Name, Mobile Number, Age -> Firebase Firestore + Profile ID) */}

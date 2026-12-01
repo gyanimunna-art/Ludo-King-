@@ -302,6 +302,9 @@ export async function startRoomInFirestore(code: string): Promise<GameRoom | nul
   return room;
 }
 
+const activeRollTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
+const activePostRollTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
+
 export async function rollDiceInFirestore(
   roomSnapshot: GameRoom,
   playerId: string,
@@ -313,6 +316,17 @@ export async function rollDiceInFirestore(
   const currentPlayer = room.players[room.turnIndex];
   if (!currentPlayer || currentPlayer.id !== playerId) return;
   if (room.hasRolled || room.isRolling || room.isMoving) return;
+
+  const prevRollTimer = activeRollTimeouts.get(room.code);
+  if (prevRollTimer) {
+    clearTimeout(prevRollTimer);
+    activeRollTimeouts.delete(room.code);
+  }
+  const prevPostTimer = activePostRollTimeouts.get(room.code);
+  if (prevPostTimer) {
+    clearTimeout(prevPostTimer);
+    activePostRollTimeouts.delete(room.code);
+  }
 
   let rolled = forcedValue;
   if (!rolled || rolled < 1 || rolled > 6) {
@@ -332,7 +346,8 @@ export async function rollDiceInFirestore(
   room.diceValue = rolled;
   commitRoomUpdate(room, onLocalUpdate);
 
-  setTimeout(() => {
+  const rollTimer = setTimeout(() => {
+    activeRollTimeouts.delete(room.code);
     if (rolled === 6) {
       room.consecutiveSixes += 1;
       if (room.consecutiveSixes >= 3) {
@@ -347,7 +362,8 @@ export async function rollDiceInFirestore(
           timestamp: Date.now(),
         };
         commitRoomUpdate(room, onLocalUpdate);
-        setTimeout(() => {
+        const postTimer = setTimeout(() => {
+          activePostRollTimeouts.delete(room.code);
           room.turnIndex = (room.turnIndex + 1) % room.players.length;
           room.consecutiveSixes = 0;
           room.diceValue = null;
@@ -357,6 +373,7 @@ export async function rollDiceInFirestore(
           room.turnDeadline = Date.now() + TURN_DURATION_MS;
           commitRoomUpdate(room, onLocalUpdate);
         }, 700);
+        activePostRollTimeouts.set(room.code, postTimer);
         return;
       }
     } else {
@@ -383,7 +400,8 @@ export async function rollDiceInFirestore(
     commitRoomUpdate(room, onLocalUpdate);
 
     if (movable.length === 0) {
-      setTimeout(() => {
+      const postTimer = setTimeout(() => {
+        activePostRollTimeouts.delete(room.code);
         room.turnIndex = (room.turnIndex + 1) % room.players.length;
         room.consecutiveSixes = 0;
         room.diceValue = null;
@@ -393,19 +411,25 @@ export async function rollDiceInFirestore(
         room.turnDeadline = Date.now() + TURN_DURATION_MS;
         commitRoomUpdate(room, onLocalUpdate);
       }, 720);
+      activePostRollTimeouts.set(room.code, postTimer);
     } else if (isSingleAutoMove) {
-      setTimeout(() => {
+      const postTimer = setTimeout(() => {
+        activePostRollTimeouts.delete(room.code);
         void moveTokenInFirestore(room, playerId, movable[0], onLocalUpdate);
       }, 360);
+      activePostRollTimeouts.set(room.code, postTimer);
     } else if (currentPlayer.isBot || currentPlayer.autoPlay) {
       const chosen = chooseSmartTokenMove(room, currentPlayer, rolled);
       if (chosen !== null) {
-        setTimeout(() => {
+        const postTimer = setTimeout(() => {
+          activePostRollTimeouts.delete(room.code);
           void moveTokenInFirestore(room, playerId, chosen, onLocalUpdate);
         }, 420);
+        activePostRollTimeouts.set(room.code, postTimer);
       }
     }
   }, 340);
+  activeRollTimeouts.set(room.code, rollTimer);
 }
 
 export async function moveTokenInFirestore(

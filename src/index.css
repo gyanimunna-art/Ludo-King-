@@ -69,26 +69,50 @@
   animation: spinSlow 9s linear infinite;
 }
 
-@keyframes diceJumpSpin {
+@keyframes diceJumpSpinA {
   0% {
-    transform: translate3d(0, 2%, 0) scale(0.92);
+    transform: translate3d(0, 4%, 0) scale(0.9) rotate(-18deg);
   }
   25% {
-    transform: translate3d(0, -10%, 0) scale(1.06);
+    transform: translate3d(0, -20%, 0) scale(1.12) rotate(90deg);
   }
-  55% {
-    transform: translate3d(0, -16%, 0) scale(1.14);
+  52% {
+    transform: translate3d(0, -30%, 0) scale(1.2) rotate(210deg);
   }
-  80% {
-    transform: translate3d(0, -8%, 0) scale(1.08);
+  78% {
+    transform: translate3d(0, -12%, 0) scale(1.08) rotate(325deg);
   }
   100% {
-    transform: translate3d(0, 0%, 0) scale(0.96);
+    transform: translate3d(0, 0%, 0) scale(1) rotate(360deg);
   }
 }
 
-.animate-dice-jump {
-  animation: diceJumpSpin 360ms cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+@keyframes diceJumpSpinB {
+  0% {
+    transform: translate3d(0, 4%, 0) scale(0.9) rotate(18deg);
+  }
+  25% {
+    transform: translate3d(0, -20%, 0) scale(1.12) rotate(-90deg);
+  }
+  52% {
+    transform: translate3d(0, -30%, 0) scale(1.2) rotate(-210deg);
+  }
+  78% {
+    transform: translate3d(0, -12%, 0) scale(1.08) rotate(-325deg);
+  }
+  100% {
+    transform: translate3d(0, 0%, 0) scale(1) rotate(-360deg);
+  }
+}
+
+.animate-dice-jump,
+.animate-dice-jump-a {
+  animation: diceJumpSpinA 360ms cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+  will-change: transform;
+}
+
+.animate-dice-jump-b {
+  animation: diceJumpSpinB 360ms cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
   will-change: transform;
 }
 

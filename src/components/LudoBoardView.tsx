@@ -327,100 +327,131 @@ const AvatarTurnTimer: React.FC<{
 };
 
 /**
+/**
  * 100% Authentic 3D Colored Die Cube:
  * - Permanently mounted <img> node (never unmounted via changing React key) so the dice NEVER disappears mid-game on Vercel / mobile data!
- * - Jumps up smoothly with GPU animation and lands cleanly on the exact rolled face.
+ * - Always plays the full 360ms 3D upward jump + 6-frame tumbling spin animation (.animate-dice-jump-a / .animate-dice-jump-b + cube_${color}_roll_1..6.png)
+ *   before landing on the rolled face, for local taps, bot turns, and remote opponent turns.
  */
 const CenterColoredDice: React.FC<{
   value: number | null;
   rolling: boolean;
+  rollEventTs: number;
   color: PlayerColor;
   canRoll: boolean;
   onRoll: () => void;
-}> = ({ value, rolling, color, canRoll, onRoll }) => {
+}> = ({ value, rolling, rollEventTs, color, canRoll, onRoll }) => {
   const [rollFrame, setRollFrame] = useState<number>(1);
-  const [visualRolling, setVisualRolling] = useState<boolean>(false);
+  const [localRolling, setLocalRolling] = useState<boolean>(false);
+  const [rollSeq, setRollSeq] = useState<number>(0);
+
   const lastFaceRef = useRef<number>(6);
   const tapLockRef = useRef<boolean>(false);
-  const imgRef = useRef<HTMLImageElement | null>(null);
+  const prevRollingPropRef = useRef<boolean>(false);
+  const lastRollEventTsRef = useRef<number>(rollEventTs);
+  const rollStartedAtRef = useRef<number>(0);
 
   const safeColor: PlayerColor =
     color === 'blue' || color === 'green' || color === 'red' || color === 'yellow'
       ? color
       : 'blue';
 
-  // Only update displayed final number when NOT rolling so the die never flashes two numbers!
-  if (!rolling && value !== null && value >= 1 && value <= 6) {
+  const isAnimating = rolling || localRolling;
+
+  // Lock the decided rolled number immediately into lastFaceRef as soon as value is available
+  if (value !== null && value >= 1 && value <= 6) {
     lastFaceRef.current = value;
   }
 
-  useEffect(() => {
-    if (canRoll && !rolling) {
-      tapLockRef.current = false;
-    }
-  }, [canRoll, rolling, value]);
+  const startVisualRoll = () => {
+    rollStartedAtRef.current = Date.now();
+    setLocalRolling(true);
+    setRollFrame(1);
+    setRollSeq((s) => s + 1);
+  };
 
   useEffect(() => {
-    if (!rolling) {
+    if (canRoll && !rolling && !localRolling) {
       tapLockRef.current = false;
-      setVisualRolling(false);
+    }
+  }, [canRoll, rolling, localRolling, value]);
+
+  // Trigger visual 3D jump & spin whenever `rolling` prop transitions false -> true,
+  // and end `localRolling` the exact millisecond `rolling` transitions true -> false so the dice lands immediately on the final number!
+  useEffect(() => {
+    if (rolling && !prevRollingPropRef.current) {
+      if (Date.now() - rollStartedAtRef.current > 220) {
+        startVisualRoll();
+      }
+    } else if (!rolling && prevRollingPropRef.current) {
+      setLocalRolling(false);
+      tapLockRef.current = false;
+    }
+    prevRollingPropRef.current = rolling;
+  }, [rolling]);
+
+  // Also trigger visual 3D jump & spin if a remote opponent's ROLL event arrived in a single coalesced Firestore snapshot
+  useEffect(() => {
+    if (rollEventTs && rollEventTs !== lastRollEventTsRef.current) {
+      lastRollEventTsRef.current = rollEventTs;
+      if (Date.now() - rollStartedAtRef.current > 420) {
+        soundManager.playDiceRoll();
+        startVisualRoll();
+      }
+    }
+  }, [rollEventTs]);
+
+  // Cycle through the 6 3D tumbling dice cube frames (cube_${color}_roll_1..6.png) during the 340ms jump
+  useEffect(() => {
+    if (!isAnimating) {
       setRollFrame(1);
       return;
     }
 
-    setVisualRolling(true);
-    setRollFrame(1);
-
-    // Trigger hardware-accelerated jump on the persistent <img> node without unmounting it
-    if (imgRef.current && typeof imgRef.current.animate === 'function') {
-      try {
-        imgRef.current.animate(
-          [
-            { transform: 'translate3d(0, 2%, 0) scale(0.92)' },
-            { transform: 'translate3d(0, -14%, 0) scale(1.12)', offset: 0.45 },
-            { transform: 'translate3d(0, -6%, 0) scale(1.05)', offset: 0.78 },
-            { transform: 'translate3d(0, 0%, 0) scale(1.0)' },
-          ],
-          { duration: 340, easing: 'cubic-bezier(0.22, 0.61, 0.36, 1)' }
-        );
-      } catch {
-        // ignore animation error on older WebViews
-      }
-    }
-
     const interval = setInterval(() => {
       setRollFrame((prev) => (prev < 6 ? prev + 1 : 1));
-    }, 52);
+    }, 48);
 
-    // Watchdog: even if a network packet lags on Vercel, land cleanly on the static cube face after 450ms
+    const elapsed = Date.now() - rollStartedAtRef.current;
+    const minRemaining = Math.max(60, 340 - elapsed);
+
+    const finishTimer = setTimeout(() => {
+      if (!rolling) {
+        setLocalRolling(false);
+        tapLockRef.current = false;
+      }
+    }, minRemaining);
+
+    // Hard safety cap so localRolling can never stay true longer than 420ms
     const watchdog = setTimeout(() => {
-      setVisualRolling(false);
+      setLocalRolling(false);
       tapLockRef.current = false;
-    }, 460);
+    }, 420);
 
     return () => {
       clearInterval(interval);
+      clearTimeout(finishTimer);
       clearTimeout(watchdog);
     };
-  }, [rolling]);
+  }, [isAnimating, rolling]);
 
   const rawFace =
-    !visualRolling && value !== null && value >= 1 && value <= 6
-      ? value
-      : lastFaceRef.current;
+    value !== null && value >= 1 && value <= 6 ? value : lastFaceRef.current;
   const safeFace = rawFace >= 1 && rawFace <= 6 ? rawFace : 6;
   const safeFrame = rollFrame >= 1 && rollFrame <= 6 ? rollFrame : 1;
 
-  const staticSrc = `/assets/ludo/dice/cube_${safeColor}_${safeFace}.png`;
-  const imgSrc = visualRolling
-    ? `/assets/ludo/dice/cube_${safeColor}_roll_${safeFrame}.png`
-    : staticSrc;
+  const jumpAnimClass = isAnimating
+    ? rollSeq % 2 === 1
+      ? 'animate-dice-jump-a'
+      : 'animate-dice-jump-b'
+    : '';
 
   return (
     <button
       onClick={() => {
-        if (canRoll && !rolling && !tapLockRef.current) {
+        if (canRoll && !rolling && !localRolling && !tapLockRef.current) {
           tapLockRef.current = true;
+          startVisualRoll();
           onRoll();
         }
       }}
@@ -431,27 +462,45 @@ const CenterColoredDice: React.FC<{
         height: '7.9%',
       }}
       className={`absolute rounded-[11px] flex items-center justify-center z-30 bg-transparent ${
-        canRoll && !rolling ? 'cursor-pointer' : 'cursor-default'
+        canRoll && !isAnimating ? 'cursor-pointer' : 'cursor-default'
       }`}
       title={canRoll ? 'Tap to Roll Dice' : 'Dice'}
     >
-      <img
-        ref={imgRef}
-        src={imgSrc}
-        onError={(e) => {
-          const target = e.currentTarget;
-          if (!target.src.endsWith(staticSrc)) {
-            target.src = staticSrc;
-          }
-        }}
-        alt={`Dice ${safeFace}`}
+      <div
         style={{
-          width: visualRolling ? '88%' : '64%',
-          height: visualRolling ? '92%' : '70%',
+          width: isAnimating ? '88%' : '64%',
+          height: isAnimating ? '92%' : '70%',
         }}
-        className="object-contain pointer-events-none select-none drop-shadow-[0_4px_6px_rgba(0,0,0,0.5)]"
-        draggable={false}
-      />
+        className={`relative flex items-center justify-center pointer-events-none select-none drop-shadow-[0_4px_6px_rgba(0,0,0,0.5)] ${jumpAnimClass}`}
+      >
+        {/* All 6 static faces stay permanently mounted and GPU-decoded in DOM — 0ms instant switch, never flashes previous face! */}
+        {[1, 2, 3, 4, 5, 6].map((faceNum) => (
+          <img
+            key={`static_${safeColor}_${faceNum}`}
+            src={`/assets/ludo/dice/cube_${safeColor}_${faceNum}.png`}
+            alt={`Dice ${faceNum}`}
+            style={{
+              opacity: !isAnimating && safeFace === faceNum ? 1 : 0,
+            }}
+            className="absolute inset-0 w-full h-full object-contain pointer-events-none select-none"
+            draggable={false}
+          />
+        ))}
+
+        {/* All 6 3D tumbling spin frames stay permanently mounted and GPU-decoded in DOM */}
+        {[1, 2, 3, 4, 5, 6].map((frameNum) => (
+          <img
+            key={`roll_${safeColor}_${frameNum}`}
+            src={`/assets/ludo/dice/cube_${safeColor}_roll_${frameNum}.png`}
+            alt={`Roll ${frameNum}`}
+            style={{
+              opacity: isAnimating && safeFrame === frameNum ? 1 : 0,
+            }}
+            className="absolute inset-0 w-full h-full object-contain pointer-events-none select-none"
+            draggable={false}
+          />
+        ))}
+      </div>
     </button>
   );
 };
@@ -1178,6 +1227,7 @@ export const LudoBoardView: React.FC<{
       <CenterColoredDice
         value={room.diceValue}
         rolling={room.isRolling}
+        rollEventTs={room.lastEvent?.type === 'ROLL' ? room.lastEvent.timestamp : 0}
         color={currentPlayer?.color || 'blue'}
         canRoll={canRoll}
         onRoll={onRollDice}
