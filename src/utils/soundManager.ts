@@ -34,6 +34,7 @@ class SoundManager {
       dice_roll: '/assets/ludo/audio/dice_roll.mp3',
       token_step: '/assets/ludo/audio/token_step.mp3',
       token_out: '/assets/ludo/audio/token_out.mp3',
+      token_capture: '/assets/ludo/audio/token_capture.mp3',
       match_found: '/assets/ludo/audio/match_found.mp3',
       player_join: '/assets/ludo/audio/player_join.mp3',
       timer_warn: '/assets/ludo/audio/timer_warn.mp3',
@@ -101,7 +102,7 @@ class SoundManager {
     if (!this.bgmAudio) {
       this.bgmAudio = new Audio('/assets/ludo/audio/bgm.mp3');
       this.bgmAudio.loop = true;
-      this.bgmAudio.volume = 0.48;
+      this.bgmAudio.volume = 0.45;
     }
   }
 
@@ -180,19 +181,19 @@ class SoundManager {
     }
   }
 
-  // Authentic Ludo King isolated UI touch/click sound (only plays when user explicitly taps a button)
+  // Authentic Ludo King isolated UI touch/click sound (extracted from 00:00.05 of Original Ludo Video)
   public playClick() {
     if (!this.soundEnabled) return;
-    this.playClip('click', 0.9);
+    this.playClip('click', 0.95);
   }
 
   // Authentic Ludo King player joined Friends Room sound
   public playPlayerJoin() {
     if (!this.soundEnabled) return;
-    this.playClip('player_join', 0.95);
+    this.playClip('token_out', 0.9);
   }
 
-  // Authentic Ludo King match start & coin chest fanfare (only in lobby before board opens)
+  // Authentic Ludo King board start fanfare (00:02 of Original Ludo Video — plays ONLY when board/match starts)
   public playGameStart() {
     this.stopBgm();
     if (!this.soundEnabled) return;
@@ -212,10 +213,17 @@ class SoundManager {
     this.playClip('token_step', 1.0);
   }
 
-  // Authentic Ludo King token exiting base on 6
+  // Authentic Ludo King token exiting base on 6 (plays crisp single step pop — NOT the star stamp sound!)
   public playTokenOut() {
     if (!this.soundEnabled) return;
-    this.vibrate(30);
+    this.vibrate(25);
+    this.playClip('token_step', 1.0);
+  }
+
+  // Authentic Ludo King Safe Star / Stamp Sound (plays ONLY when a Goti lands on a Star/Safe spot or reaches Home!)
+  public playSafeStar() {
+    if (!this.soundEnabled) return;
+    this.vibrate(40);
     this.playClip('token_out', 1.0);
   }
 
@@ -232,68 +240,28 @@ class SoundManager {
     this.playClip('timeout', 0.95);
   }
 
-  // Crisp Goti Cut / Capture SFX (clean descending punchy swoosh - zero BGM/music bleed)
+  // Authentic Ludo King Goti Cut / Capture SFX ("whoosh" slide back to base extracted from Original Ludo Video 01:19.9)
   public playCapture() {
     if (!this.soundEnabled) return;
     this.vibrate(70);
-    const ctx = this.getAudioContext();
-    if (!ctx) return;
-    try {
-      const now = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(680, now);
-      osc.frequency.exponentialRampToValueAtTime(160, now + 0.22);
-      gain.gain.setValueAtTime(0.32, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.25);
-    } catch {
-      // ignore
-    }
+    this.playClip('token_capture', 1.0);
   }
 
-  // Crisp Goti Home Reached SFX (bright celebratory 3-note chime - zero BGM/music bleed)
+  // Authentic Ludo King Goti Home Reached SFX (celebratory ascending chime extracted from Original Ludo Video)
   public playTokenHome() {
     if (!this.soundEnabled) return;
     this.vibrate(55);
-    const ctx = this.getAudioContext();
-    if (!ctx) return;
-    try {
-      const notes = [523.25, 659.25, 783.99, 1046.5];
-      notes.forEach((freq, i) => {
-        const now = ctx.currentTime + i * 0.085;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, now);
-        gain.gain.setValueAtTime(0.24, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now);
-        osc.stop(now + 0.23);
-      });
-    } catch {
-      // ignore
-    }
+    this.playClip('token_out', 1.0);
   }
 
   public playCoinUnlock() {
     if (!this.soundEnabled) return;
-    this.vibrate(35);
-    if (this.isInGameplay) {
-      this.playClick();
-      return;
-    }
-    this.playClip('match_found', 0.8);
+    this.vibrate(25);
+    this.playClick();
   }
 
   public playCoinCollect() {
-    this.playCoinUnlock();
+    this.playClick();
   }
 
   public playInvalid() {

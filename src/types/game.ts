@@ -33,6 +33,9 @@ export interface BuddyInfo {
 export interface UserProfile {
   id: string; // 24-char hex ID e.g. 69b84f4b3e878421ab1293ae9
   name: string;
+  phone?: string;
+  age?: number;
+  isRegistered?: boolean;
   avatar: string;
   country: string;
   statusMessage: string;
@@ -105,7 +108,7 @@ export interface GameRoom {
   turnDeadline: number;
   winnerId: string | null;
   lastEvent?: {
-    type: 'ROLL' | 'MOVE' | 'CAPTURE' | 'HOME' | 'TIMEOUT' | 'CHAT' | 'WIN';
+    type: 'ROLL' | 'MOVE' | 'CAPTURE' | 'HOME' | 'SAFE_STAR' | 'TIMEOUT' | 'CHAT' | 'WIN';
     playerId: string;
     tokenIndex?: number;
     diceValue?: number;

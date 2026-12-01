@@ -885,7 +885,7 @@ export const RedRoomLobbyScreen: React.FC<{
       clearInterval(cycleTimer);
       clearInterval(secTimer);
       setMatchedState(true);
-      soundManager.playGameStart();
+      soundManager.playPlayerJoin();
     }, 2500);
     const launchTimeout = setTimeout(() => {
       onStartMatch(true, matchedOpponent);
@@ -922,7 +922,6 @@ export const RedRoomLobbyScreen: React.FC<{
       onSimulateFriendJoin();
     }
     setStartingChestAnim(true);
-    soundManager.playGameStart();
     setTimeout(() => {
       onStartMatch(room.players.length < 2, {
         name: room.players[1]?.name || 'Papa Papa',
@@ -933,18 +932,14 @@ export const RedRoomLobbyScreen: React.FC<{
     }, 1850);
   };
 
-  // CASE A: ONLINE MULTIPLAYER SEARCHING & MATCHED (Screenshots f4340823 & ce04df04)
+  // CASE A: ONLINE MULTIPLAYER SEARCHING & MATCHED (Matches Video 00:56 - 01:02)
   if (isOnlineMode) {
-    const activeOpponent = matchedState ? matchedOpponent : MATCHMAKING_POOL[cycleIdx];
+    const reelItems = [...MATCHMAKING_POOL, ...MATCHMAKING_POOL];
 
     return (
       <div className="relative w-full h-full overflow-hidden bg-[#5e0404]">
         <img
-          src={
-            matchedState
-              ? '/assets/ludo/screens/online_matched.jpg'
-              : '/assets/ludo/screens/online_searching.jpg'
-          }
+          src="/assets/ludo/screens/online_searching.jpg"
           alt="Online Matchmaking"
           className="w-full h-full object-fill pointer-events-none"
           draggable={false}
@@ -971,7 +966,7 @@ export const RedRoomLobbyScreen: React.FC<{
         {/* Left Player (User) Avatar & Name */}
         <div
           style={{ left: '16.0%', top: '41.0%', width: '23.1%', height: '10.4%' }}
-          className="absolute overflow-hidden"
+          className="absolute overflow-hidden border-[2.5px] border-white shadow-md"
         >
           <img
             src={user.avatar}
@@ -989,27 +984,87 @@ export const RedRoomLobbyScreen: React.FC<{
           </span>
         </div>
 
-        {/* Right Player (Scrolling Avatar Reel while searching -> Locked Random Opponent when matched!) */}
+        {/* Right Player: Vertical Slot-Reel Scrolling Avatars while searching -> Locks onto Matched Opponent at 01:00! */}
         <div
           style={{ left: '60.9%', top: '41.0%', width: '23.1%', height: '10.4%' }}
-          className="absolute overflow-hidden"
+          className="absolute overflow-hidden border-[2.5px] border-white shadow-md bg-[#0a235c]"
         >
-          <PlayerAvatarBox avatar={activeOpponent.avatar} name={activeOpponent.name} />
+          {!matchedState ? (
+            <div className="w-full animate-avatar-reel flex flex-col">
+              {reelItems.map((op, idx) => (
+                <div key={idx} className="w-full aspect-square shrink-0">
+                  <PlayerAvatarBox avatar={op.avatar} name={op.name} />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="w-full h-full">
+              <PlayerAvatarBox avatar={matchedOpponent.avatar} name={matchedOpponent.name} />
+            </div>
+          )}
         </div>
 
-        {/* Right Player Name when Matched (covers static "devil king" in online_matched.jpg) */}
+        {/* Right Player Name: "???" while searching -> Matched Opponent Name when matched */}
+        <div
+          style={{ left: '58.5%', top: '52.1%', width: '28.0%', height: '2.5%' }}
+          className="absolute bg-[#910b0b] flex items-center justify-center"
+        >
+          <span className="text-white font-extrabold text-[13px] leading-none truncate">
+            {matchedState ? matchedOpponent.name : '???'}
+          </span>
+        </div>
+
+        {/* When Matched (01:00 - 01:02): Hide searching bottom bar, slide Golden Chest from right to center, and fly coins from both avatars! */}
         {matchedState && (
-          <div
-            style={{ left: '58.5%', top: '52.1%', width: '28.0%', height: '2.5%' }}
-            className="absolute bg-[#910b0b] flex items-center justify-center"
-          >
-            <span className="text-white font-extrabold text-[13px] leading-none truncate">
-              {matchedOpponent.name}
-            </span>
-          </div>
+          <>
+            {/* Red cover over the static timer & "SEARCHING FOR PLAYERS..." text */}
+            <div
+              style={{ left: '15%', top: '57%', width: '70%', height: '16%' }}
+              className="absolute bg-[#8c0707] pointer-events-none z-10 rounded-lg opacity-95"
+            />
+
+            {/* Golden Treasure Chest sliding in from right to center between the two avatars */}
+            <div
+              style={{ left: '40.5%', top: '46.2%', width: '19.5%', height: '9.6%' }}
+              className="absolute z-30 pointer-events-none animate-chest-slide"
+            >
+              <img
+                src="/assets/ludo/ui/golden_chest.png"
+                alt="Golden Prize Chest"
+                className="w-full h-full object-contain drop-shadow-[0_6px_14px_rgba(0,0,0,0.75)]"
+                draggable={false}
+              />
+            </div>
+
+            {/* Flying Golden Coins from Left Avatar (User) & Right Avatar (Opponent) into Center Chest */}
+            {[0, 1, 2, 3].map((cIdx) => (
+              <React.Fragment key={cIdx}>
+                <img
+                  src="/assets/ludo/ui/top_coin_icon.png"
+                  alt="Coin"
+                  style={{
+                    left: `${26 + cIdx * 5.5}%`,
+                    top: `${46 + cIdx * 1.4}%`,
+                    animationDelay: `${cIdx * 80}ms`,
+                  }}
+                  className="w-5 h-5 absolute z-40 animate-bounce pointer-events-none drop-shadow-[0_0_8px_rgba(255,215,0,0.95)]"
+                />
+                <img
+                  src="/assets/ludo/ui/top_coin_icon.png"
+                  alt="Coin"
+                  style={{
+                    left: `${70 - cIdx * 5.5}%`,
+                    top: `${46 + cIdx * 1.4}%`,
+                    animationDelay: `${cIdx * 80}ms`,
+                  }}
+                  className="w-5 h-5 absolute z-40 animate-bounce pointer-events-none drop-shadow-[0_0_8px_rgba(255,215,0,0.95)]"
+                />
+              </React.Fragment>
+            ))}
+          </>
         )}
 
-        {/* Live Countdown Timer (00:44) while searching */}
+        {/* Live Countdown Timer (00:44 -> 00:41) while searching */}
         {!matchedState && (
           <div
             style={{ left: '46.2%', top: '59.1%', width: '13.5%', height: '2.6%' }}
@@ -1110,11 +1165,14 @@ export const RedRoomLobbyScreen: React.FC<{
       {/* LIVE GENERATED ROOM CODE (e.g. 05906651) inside Dark-Blue Box */}
       <div
         onClick={handleCopyRoomCode}
-        style={{ left: '43.6%', top: '28.3%', width: '26.2%', height: '2.9%' }}
-        className="absolute bg-[#072a6c] rounded flex items-center justify-center cursor-pointer"
+        style={{ left: '43.89%', top: '28.42%', width: '25.46%', height: '2.79%' }}
+        className="absolute bg-[#003b8e] rounded-[3px] flex items-center justify-center cursor-pointer"
         title="Tap to copy Room Code"
       >
-        <span className="text-[#ffe227] font-black text-[16px] tracking-wider leading-none select-all">
+        <span
+          className="text-[#ffc914] font-black text-[17.5px] tracking-[0.03em] leading-none select-all"
+          style={{ textShadow: '0 1.5px 0 #001233, 1px 0 0 #001233, -1px 0 0 #001233, 0 -1px 0 #001233' }}
+        >
           {room.code}
         </span>
       </div>

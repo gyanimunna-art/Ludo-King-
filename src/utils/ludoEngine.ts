@@ -149,11 +149,8 @@ export function getOppositeColor(color: PlayerColor): PlayerColor {
   }
 }
 
-export function getInitialTokensForMode(gameMode: GameModeType): [number, number, number, number] {
-  if (gameMode === 'QUICK') {
-    // In Quick mode, 2 tokens start already out on the start square
-    return [0, 0, -1, -1];
-  }
+export function getInitialTokensForMode(_gameMode: GameModeType): [number, number, number, number] {
+  // All 4 tokens ALWAYS start inside the home base (-1) and can ONLY exit when rolling a 6!
   return [-1, -1, -1, -1];
 }
 

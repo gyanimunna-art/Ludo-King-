@@ -8,6 +8,12 @@
     overflow: hidden;
     user-select: none;
     -webkit-tap-highlight-color: transparent;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  img {
+    image-rendering: -webkit-optimize-contrast;
+    backface-visibility: hidden;
   }
 }
 
@@ -52,38 +58,126 @@
 
 @keyframes diceJumpSpin {
   0% {
-    transform: translate3d(0, 0%, 0) scale(1) rotate(0deg);
+    transform: translate3d(0, 2%, 0) scale(0.92);
   }
-  20% {
-    transform: translate3d(0, -34%, 0) scale(1.18) rotate(95deg);
+  25% {
+    transform: translate3d(0, -10%, 0) scale(1.06);
   }
-  48% {
-    transform: translate3d(0, -48%, 0) scale(1.26) rotate(205deg);
+  55% {
+    transform: translate3d(0, -16%, 0) scale(1.14);
   }
-  76% {
-    transform: translate3d(0, -24%, 0) scale(1.12) rotate(315deg);
+  80% {
+    transform: translate3d(0, -8%, 0) scale(1.08);
   }
   100% {
-    transform: translate3d(0, 0%, 0) scale(1) rotate(360deg);
+    transform: translate3d(0, 0%, 0) scale(0.96);
   }
 }
 
 .animate-dice-jump {
-  animation: diceJumpSpin 500ms cubic-bezier(0.25, 0.46, 0.45, 0.94) infinite;
+  animation: diceJumpSpin 360ms cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
   will-change: transform;
 }
 
 @keyframes trailFadeOut {
   0% {
-    opacity: 0.46;
+    opacity: 0.72;
+    transform: translate(-50%, -50%) scale(0.96);
+  }
+  35% {
+    opacity: 0.56;
+    transform: translate(-50%, -50%) scale(0.96);
   }
   100% {
     opacity: 0;
+    transform: translate(-50%, -50%) scale(0.92);
   }
 }
 
 .animate-trail-fade {
-  animation: trailFadeOut 240ms ease-out forwards;
+  animation: trailFadeOut 480ms ease-out forwards;
+  will-change: opacity, transform;
+}
+
+/* Authentic Ludo King Active Player 6x6 Base Blink Animation */
+@keyframes baseTurnBlink {
+  0%, 100% {
+    opacity: 0;
+  }
+  50% {
+    opacity: 0.42;
+  }
+}
+
+.animate-base-blink {
+  animation: baseTurnBlink 920ms ease-in-out infinite;
   will-change: opacity;
 }
+
+/* Authentic Home Screen diagonal metallic sheen across Tournament & Season 28 Claim */
+@keyframes metallicSheen {
+  0%, 62% {
+    transform: translate3d(-160%, 0, 0) skewX(-24deg);
+  }
+  100% {
+    transform: translate3d(260%, 0, 0) skewX(-24deg);
+  }
+}
+
+.animate-sheen {
+  animation: metallicSheen 3.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* Authentic Home Screen 3D Dice Mascot pointing left bobbing */
+@keyframes mascotPointBob {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(-5px, -3px, 0) rotate(-4deg);
+  }
+}
+
+.animate-mascot-bob {
+  animation: mascotPointBob 1.3s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* Authentic Matchmaking Vertical Slot-Reel Scroll */
+@keyframes avatarReelScroll {
+  0% {
+    transform: translate3d(0, 0%, 0);
+  }
+  100% {
+    transform: translate3d(0, -50%, 0);
+  }
+}
+
+.animate-avatar-reel {
+  animation: avatarReelScroll 1.4s linear infinite;
+  will-change: transform;
+}
+
+/* Authentic Matchmaking Golden Chest Slide-In from Right to Center */
+@keyframes chestSlideIn {
+  0% {
+    transform: translate3d(135%, -8%, 0) scale(0.65);
+    opacity: 0.3;
+  }
+  70% {
+    transform: translate3d(-6%, 2%, 0) scale(1.08);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0%, 0%, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-chest-slide {
+  animation: chestSlideIn 480ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
 

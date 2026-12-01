@@ -1,0 +1,38 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isValidUser(data) {
+      return data.keys().hasAll(['id', 'name', 'createdAt'])
+        && data.id is string
+        && data.id.size() >= 8
+        && data.id.size() <= 40
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 40;
+    }
+
+    function isValidRoom(data) {
+      return data.keys().hasAll(['code', 'type', 'gameMode', 'maxPlayers', 'status', 'hostId', 'players', 'turnIndex'])
+        && data.code is string
+        && data.code.size() >= 4
+        && data.code.size() <= 16
+        && data.type in ['FRIENDS', 'ONLINE', 'TEAM_UP', 'COMPUTER', 'PASS_N_PLAY']
+        && data.status in ['WAITING', 'MATCHMAKING', 'PLAYING', 'FINISHED']
+        && data.players is list
+        && data.players.size() >= 1
+        && data.players.size() <= 6
+        && data.turnIndex is number;
+    }
+
+    match /users/{userId} {
+      allow read: if true;
+      allow create, update: if isValidUser(request.resource.data);
+    }
+
+    match /rooms/{roomCode} {
+      allow read: if true;
+      allow create, update: if isValidRoom(request.resource.data);
+      allow delete: if true;
+    }
+  }
+}

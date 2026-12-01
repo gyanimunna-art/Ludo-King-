@@ -1,0 +1,56 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Registered Ludo King player profile with Name, Mobile Number, Age, and unique 24-character Profile ID.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique 24-char hex Profile ID" },
+        "name": { "type": "string", "description": "Registered player name" },
+        "phone": { "type": "string", "description": "Registered player phone number" },
+        "age": { "type": "number", "description": "Registered player age" },
+        "isRegistered": { "type": "boolean", "description": "Whether player completed first-time registration" },
+        "avatar": { "type": "string", "description": "Avatar path or identifier" },
+        "coins": { "type": "number", "description": "Player coin balance" },
+        "diamonds": { "type": "number", "description": "Player diamond balance" },
+        "level": { "type": "number", "description": "Player level" },
+        "createdAt": { "type": "number", "description": "Registration timestamp in epoch ms" }
+      },
+      "required": ["id", "name", "phone", "age", "createdAt"]
+    },
+    "GameRoom": {
+      "title": "GameRoom",
+      "description": "Real-time Ludo King multiplayer room state synchronized across devices via Room Code.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "description": "8-digit numeric room code" },
+        "type": { "type": "string", "description": "FRIENDS, ONLINE, TEAM_UP, COMPUTER, PASS_N_PLAY" },
+        "gameMode": { "type": "string", "description": "CLASSIC, QUICK, RUSH" },
+        "maxPlayers": { "type": "number", "description": "2 or 4 players" },
+        "entryAmount": { "type": "number", "description": "Entry coins amount" },
+        "winAmount": { "type": "number", "description": "Winner prize coins" },
+        "status": { "type": "string", "description": "WAITING, MATCHMAKING, PLAYING, FINISHED" },
+        "hostId": { "type": "string", "description": "Host player ID" },
+        "turnIndex": { "type": "number", "description": "Current active player index" },
+        "diceValue": { "type": "number", "description": "Current rolled dice value 1..6" },
+        "isRolling": { "type": "boolean", "description": "Whether dice is currently rolling" },
+        "isMoving": { "type": "boolean", "description": "Whether token is currently stepping" },
+        "hasRolled": { "type": "boolean", "description": "Whether current player has rolled" },
+        "consecutiveSixes": { "type": "number", "description": "Count of consecutive sixes" },
+        "turnDeadline": { "type": "number", "description": "Epoch ms when current turn expires" },
+        "updatedAt": { "type": "number", "description": "Epoch ms of last state update" }
+      },
+      "required": ["code", "type", "gameMode", "maxPlayers", "status", "hostId", "players", "turnIndex"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Registered Ludo player profiles indexed by unique 24-character Profile ID"
+    },
+    "/rooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/GameRoom" },
+      "description": "Live multiplayer Ludo room documents indexed by 8-digit room code"
+    }
+  }
+}

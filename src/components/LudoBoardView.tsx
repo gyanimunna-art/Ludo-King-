@@ -65,27 +65,32 @@ const PLAYER_BORDER_COLOR: Record<PlayerColor, string> = {
 };
 
 const DICE_PRELOAD_URLS = [
-  '/assets/ludo/dice/cube_blue_1.png',
-  '/assets/ludo/dice/cube_blue_2.png',
-  '/assets/ludo/dice/cube_blue_3.png',
-  '/assets/ludo/dice/cube_blue_4.png',
-  '/assets/ludo/dice/cube_blue_5.png',
-  '/assets/ludo/dice/cube_blue_6.png',
-  '/assets/ludo/dice/cube_blue_roll_1.png',
-  '/assets/ludo/dice/cube_blue_roll_2.png',
-  '/assets/ludo/dice/cube_blue_roll_3.png',
-  '/assets/ludo/dice/cube_blue_roll_4.png',
-  '/assets/ludo/dice/cube_green_1.png',
-  '/assets/ludo/dice/cube_green_2.png',
-  '/assets/ludo/dice/cube_green_3.png',
-  '/assets/ludo/dice/cube_green_4.png',
-  '/assets/ludo/dice/cube_green_5.png',
-  '/assets/ludo/dice/cube_green_6.png',
-  '/assets/ludo/dice/cube_green_roll_1.png',
-  '/assets/ludo/dice/cube_green_roll_2.png',
-  '/assets/ludo/dice/cube_green_roll_3.png',
-  '/assets/ludo/dice/cube_green_roll_4.png',
+  ...['blue', 'green', 'red', 'yellow'].flatMap((c) => [
+    `/assets/ludo/dice/cube_${c}_1.png`,
+    `/assets/ludo/dice/cube_${c}_2.png`,
+    `/assets/ludo/dice/cube_${c}_3.png`,
+    `/assets/ludo/dice/cube_${c}_4.png`,
+    `/assets/ludo/dice/cube_${c}_5.png`,
+    `/assets/ludo/dice/cube_${c}_6.png`,
+    `/assets/ludo/dice/cube_${c}_roll_1.png`,
+    `/assets/ludo/dice/cube_${c}_roll_2.png`,
+    `/assets/ludo/dice/cube_${c}_roll_3.png`,
+    `/assets/ludo/dice/cube_${c}_roll_4.png`,
+    `/assets/ludo/dice/cube_${c}_roll_5.png`,
+    `/assets/ludo/dice/cube_${c}_roll_6.png`,
+  ]),
 ];
+
+// Exact 6x6 Home Base Yard bounds inside the 15x15 Ludo Board for the Active Turn Blink Animation
+const BASE_YARD_BOUNDS: Record<
+  PlayerColor,
+  { left: string; top: string; width: string; height: string }
+> = {
+  red: { left: '0%', top: '0%', width: '40%', height: '40%' },
+  green: { left: '60%', top: '0%', width: '40%', height: '40%' },
+  blue: { left: '0%', top: '60%', width: '40%', height: '40%' },
+  yellow: { left: '60%', top: '60%', width: '40%', height: '40%' },
+};
 
 function getHudCurrencyFontClass(formatted: string): string {
   if (formatted.length >= 11) return 'text-[8.5px] tracking-tighter';
@@ -143,19 +148,44 @@ const LocationPinToken: React.FC<{
         />
       )}
 
-      {/* Rotating White-Black Dashed Ring UNDERNEATH the 3D Pin Base when movable (z-0) */}
+      {/* Authentic Ludo King Rotating Black-and-White Segmented Ring UNDERNEATH the 3D Pin Base when movable (z-0) */}
       {isMovable && (
         <div
           style={{
             left: '50%',
             top: '50%',
-            width: '100%',
-            height: '100%',
+            width: '92%',
+            height: '92%',
             transform: 'translate(-50%, -50%)',
           }}
           className="absolute z-0 pointer-events-none"
         >
-          <div className="w-full h-full rounded-full border-[2.5px] border-dashed border-white shadow-[0_0_0_2px_#0b2968] animate-spin" />
+          <svg
+            viewBox="0 0 44 44"
+            className="w-full h-full animate-spin"
+            style={{ animationDuration: '2.2s' }}
+          >
+            {/* Outer dark navy/black base ring */}
+            <circle
+              cx="22"
+              cy="22"
+              r="18.5"
+              fill="none"
+              stroke="#071633"
+              strokeWidth="4.8"
+            />
+            {/* Crisp white dashed segments rotating smoothly inside the dark ring */}
+            <circle
+              cx="22"
+              cy="22"
+              r="18.5"
+              fill="none"
+              stroke="#ffffff"
+              strokeWidth="2.8"
+              strokeDasharray="6.8 5.8"
+              strokeLinecap="round"
+            />
+          </svg>
         </div>
       )}
 
@@ -294,37 +324,40 @@ const CenterColoredDice: React.FC<{
   onRoll: () => void;
 }> = ({ value, rolling, color, canRoll, onRoll }) => {
   const [rollFrame, setRollFrame] = useState<number>(1);
+  const [rollSeq, setRollSeq] = useState<number>(0);
   const lastFaceRef = useRef<number>(6);
+  const tapLockRef = useRef<boolean>(false);
 
-  if (value !== null && value >= 1 && value <= 6) {
+  // Only update displayed final number when NOT rolling so the die never flashes two numbers!
+  if (!rolling && value !== null && value >= 1 && value <= 6) {
     lastFaceRef.current = value;
   }
 
   useEffect(() => {
-    if (!rolling) return;
+    if (!rolling) {
+      tapLockRef.current = false;
+      setRollFrame(1);
+      return;
+    }
+    // Increment rollSeq so the CSS .animate-dice-jump restarts fresh on EVERY single roll even after 100+ turns!
+    setRollSeq((s) => s + 1);
+    setRollFrame(1);
     const interval = setInterval(() => {
-      setRollFrame((prev) => (prev >= 4 ? 1 : prev + 1));
-    }, 110);
+      setRollFrame((prev) => (prev < 6 ? prev + 1 : 6));
+    }, 52);
     return () => clearInterval(interval);
   }, [rolling]);
 
-  const face = lastFaceRef.current;
-  const baseAssetColor = color === 'green' ? 'green' : 'blue';
+  const face = !rolling && value !== null && value >= 1 && value <= 6 ? value : lastFaceRef.current;
   const imgSrc = rolling
-    ? `/assets/ludo/dice/cube_${baseAssetColor}_roll_${rollFrame}.png`
-    : `/assets/ludo/dice/cube_${baseAssetColor}_${face}.png`;
-
-  const filterStyle =
-    color === 'red'
-      ? 'hue-rotate(145deg) saturate(1.35)'
-      : color === 'yellow'
-      ? 'hue-rotate(205deg) saturate(1.4) brightness(1.12)'
-      : 'none';
+    ? `/assets/ludo/dice/cube_${color}_roll_${rollFrame}.png`
+    : `/assets/ludo/dice/cube_${color}_${face}.png`;
 
   return (
     <button
       onClick={() => {
-        if (canRoll && !rolling) {
+        if (canRoll && !rolling && !tapLockRef.current) {
+          tapLockRef.current = true;
           onRoll();
         }
       }}
@@ -335,21 +368,19 @@ const CenterColoredDice: React.FC<{
         height: '7.9%',
       }}
       className={`absolute rounded-[11px] flex items-center justify-center z-30 bg-transparent ${
-        canRoll
-          ? 'ring-[2.5px] ring-[#ffea47] shadow-[0_0_12px_rgba(255,234,71,0.85)] cursor-pointer'
-          : 'cursor-default'
+        canRoll && !rolling ? 'cursor-pointer' : 'cursor-default'
       }`}
       title={canRoll ? 'Tap to Roll Dice' : 'Dice'}
     >
       <img
+        key={rolling ? `rolling_${rollSeq}` : 'static_dice'}
         src={imgSrc}
         alt={`Dice ${face}`}
         style={{
-          width: '62%',
-          height: '68%',
-          filter: filterStyle,
+          width: rolling ? '90%' : '62%',
+          height: rolling ? '94%' : '68%',
         }}
-        className={`object-contain pointer-events-none select-none drop-shadow-[0_4px_5px_rgba(0,0,0,0.45)] ${
+        className={`object-contain pointer-events-none select-none drop-shadow-[0_4px_6px_rgba(0,0,0,0.5)] ${
           rolling ? 'animate-dice-jump' : ''
         }`}
         draggable={false}
@@ -439,12 +470,12 @@ export const LudoBoardView: React.FC<{
     prevRollingRef.current = room.isRolling;
   }, [room.isRolling]);
 
-  // Detect each single step of any token to trigger "tak-tak" step sound + hop arc + crisp fading color trail!
+  // Detect each single step of any token to trigger authentic "pop" step sound + hop arc + crisp fading color trail on EVERY square!
   useEffect(() => {
     const prev = prevTokensRef.current;
     const newlyHopping: Record<string, boolean> = {};
     const newTrails: TrailSquare[] = [];
-    let steppedCount = 0;
+    let totalForwardSteps = 0;
     let cameOutOfBase = false;
 
     room.players.forEach((p) => {
@@ -455,16 +486,19 @@ export const LudoBoardView: React.FC<{
           newlyHopping[key] = true;
           if (prevPos === -1 && pos === 0) {
             cameOutOfBase = true;
-          } else if (pos >= 0 && prevPos >= 0) {
-            steppedCount++;
-            // Leave a brief translucent colored trail on the exact square the Goti just stepped from
-            const fromCoords = getTokenGridCoords(p.color, idx, prevPos);
-            newTrails.push({
-              id: `${key}_${prevPos}_${Date.now()}_${Math.random()}`,
-              col: fromCoords.col,
-              row: fromCoords.row,
-              color: p.color,
-            });
+          } else if (pos > prevPos && prevPos >= 0) {
+            const delta = pos - prevPos;
+            totalForwardSteps = Math.max(totalForwardSteps, delta);
+            // Leave a colored trail square on EVERY square the Goti stepped through (even if 2 WS packets coalesced)
+            for (let s = prevPos; s < pos; s++) {
+              const fromCoords = getTokenGridCoords(p.color, idx, s);
+              newTrails.push({
+                id: `${key}_${s}_${Date.now()}_${Math.random()}`,
+                col: fromCoords.col,
+                row: fromCoords.row,
+                color: p.color,
+              });
+            }
           }
         }
         prev[key] = pos;
@@ -473,16 +507,22 @@ export const LudoBoardView: React.FC<{
 
     if (cameOutOfBase) {
       soundManager.playTokenOut();
-    } else if (steppedCount > 0) {
+    } else if (totalForwardSteps > 0) {
+      // Play authentic step sound for each hopped square
       soundManager.playTokenStep(1);
+      for (let extra = 1; extra < totalForwardSteps; extra++) {
+        setTimeout(() => {
+          soundManager.playTokenStep(1);
+        }, extra * 140);
+      }
     }
 
     if (newTrails.length > 0) {
-      setTrailSquares((old) => [...old.slice(-8), ...newTrails]);
+      setTrailSquares((old) => [...old.slice(-12), ...newTrails]);
       const addedIds = new Set(newTrails.map((t) => t.id));
       setTimeout(() => {
         setTrailSquares((old) => old.filter((t) => !addedIds.has(t.id)));
-      }, 260);
+      }, 540);
     }
 
     if (Object.keys(newlyHopping).length > 0) {
@@ -493,7 +533,7 @@ export const LudoBoardView: React.FC<{
           Object.keys(newlyHopping).forEach((k) => delete next[k]);
           return next;
         });
-      }, 170);
+      }, 210);
       return () => clearTimeout(timer);
     }
   }, [room.players]);
@@ -518,6 +558,8 @@ export const LudoBoardView: React.FC<{
       soundManager.playCapture();
     } else if (evt.type === 'HOME') {
       soundManager.playTokenHome();
+    } else if (evt.type === 'SAFE_STAR') {
+      soundManager.playSafeStar();
     }
   }, [room.lastEvent]);
 
@@ -828,7 +870,15 @@ export const LudoBoardView: React.FC<{
         }}
         className="absolute z-20 pointer-events-none"
       >
-        {/* Crisp Translucent Colored Square Trail Behind Moving Goti (Fades out immediately in 240ms) */}
+        {/* Active Player 6x6 Home Base Yard Blinking Overlay (Matches Original Ludo King Video 01:05 - 02:10!) */}
+        {room.status === 'PLAYING' && currentPlayer && (
+          <div
+            style={BASE_YARD_BOUNDS[currentPlayer.color]}
+            className="absolute z-0 bg-black pointer-events-none animate-base-blink"
+          />
+        )}
+
+        {/* Crisp Translucent Colored Square Trail Behind Moving Goti */}
         {trailSquares.map((sq) => (
           <div
             key={sq.id}
@@ -863,7 +913,7 @@ export const LudoBoardView: React.FC<{
                 width: '6.6667%',
                 height: '6.6667%',
                 transform: 'translate(-50%, -50%)',
-                transition: 'left 185ms linear, top 185ms linear',
+                transition: 'left 155ms cubic-bezier(0.22, 0.61, 0.36, 1), top 155ms cubic-bezier(0.22, 0.61, 0.36, 1)',
               }}
               className={`absolute ${tk.isMovable ? 'z-40' : 'z-20'}`}
             >

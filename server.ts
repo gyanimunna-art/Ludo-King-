@@ -198,27 +198,29 @@ function executeRoll(room: GameRoom, playerId: string, forcedValue?: number) {
   if (!currentPlayer || currentPlayer.id !== playerId) return;
   if (room.hasRolled || room.isRolling || room.isMoving) return;
 
+  // Determine the exact rolled number ONCE up-front so it is fixed and never changes or double-flashes!
+  let rolled = forcedValue;
+  if (!rolled || rolled < 1 || rolled > 6) {
+    if (room.forcedNextDice && room.forcedNextDice[playerId]) {
+      rolled = room.forcedNextDice[playerId];
+      delete room.forcedNextDice[playerId];
+    } else {
+      const allInBase = currentPlayer.tokens.every((t) => t === -1);
+      if (allInBase && Math.random() < 0.38) {
+        rolled = 6;
+      } else {
+        rolled = Math.floor(Math.random() * 6) + 1;
+      }
+    }
+  }
+
+  // Broadcast single 3D dice roll start with the final rolled value already locked in
   room.isRolling = true;
-  room.diceValue = null;
+  room.diceValue = rolled;
   broadcastRoom(room);
 
   setTimeout(() => {
     if (room.status !== 'PLAYING') return;
-    let rolled = forcedValue;
-    if (!rolled || rolled < 1 || rolled > 6) {
-      if (room.forcedNextDice && room.forcedNextDice[playerId]) {
-        rolled = room.forcedNextDice[playerId];
-        delete room.forcedNextDice[playerId];
-      } else {
-        // Generous 6 probability if all tokens are locked in base so games start briskly like Ludo King
-        const allInBase = currentPlayer.tokens.every((t) => t === -1);
-        if (allInBase && Math.random() < 0.38) {
-          rolled = 6;
-        } else {
-          rolled = Math.floor(Math.random() * 6) + 1;
-        }
-      }
-    }
 
     if (rolled === 6) {
       room.consecutiveSixes += 1;
@@ -254,23 +256,33 @@ function executeRoll(room: GameRoom, playerId: string, forcedValue?: number) {
     };
 
     const movable = getMovableTokenIndices(currentPlayer, rolled);
+    // Check if all movable tokens sit at the exact same board position (e.g. only 1 token is out on the board and dice !== 6, or only 1 token is movable)
+    const uniqueMovablePositions = new Set(movable.map((idx) => currentPlayer.tokens[idx]));
+    const isSingleAutoMove = movable.length === 1 || (movable.length > 1 && uniqueMovablePositions.size === 1 && !uniqueMovablePositions.has(-1));
+
     broadcastRoom(room);
 
     if (movable.length === 0) {
       // No legal moves, advance turn after brief pause
       setTimeout(() => {
         advanceTurn(room, false);
-      }, 900);
+      }, 800);
+    } else if (isSingleAutoMove) {
+      // Authentic Ludo King rule: if only 1 token is movable (e.g. only 1 token is out of base and roll != 6), move it AUTOMATICALLY without waiting for tap!
+      const autoIdx = movable[0];
+      setTimeout(() => {
+        executeMove(room, playerId, autoIdx);
+      }, 280);
     } else if (currentPlayer.isBot || currentPlayer.autoPlay) {
-      // Only bots or players who explicitly enabled Auto-Play move automatically
+      // Bots or players who enabled Auto-Play choose smartly among multiple options
       const chosen = chooseSmartTokenMove(room, currentPlayer, rolled);
       if (chosen !== null) {
         setTimeout(() => {
           executeMove(room, playerId, chosen);
-        }, 600);
+        }, 360);
       }
     }
-  }, 500);
+  }, 350);
 }
 
 function executeMove(room: GameRoom, playerId: string, tokenIndex: number) {
@@ -285,6 +297,8 @@ function executeMove(room: GameRoom, playerId: string, tokenIndex: number) {
 
   const startPos = currentPlayer.tokens[tokenIndex];
   // Strict Ludo rule: a token inside home base (-1) can ONLY exit on a 6!
+  // On 6 from base (-1), token steps onto its colored Start square (pos 0).
+  // Once on the board (startPos >= 0), rolling any number (1..6) advances exactly `dice` squares (startPos + dice)!
   if (startPos === -1 && dice !== 6) return;
 
   const targetPos = startPos === -1 ? 0 : startPos + dice;
@@ -292,13 +306,12 @@ function executeMove(room: GameRoom, playerId: string, tokenIndex: number) {
   const totalSteps = startPos === -1 ? 1 : dice;
 
   // Atomically consume this roll so NO second token or extra steps can EVER fire on the same dice roll!
-  // Never touch room.isRolling here so the dice stays locked on the rolled number while the Goti walks!
   room.hasRolled = false;
   room.isMoving = true;
-  broadcastRoom(room);
 
   let stepDone = 0;
-  const stepInterval = setInterval(() => {
+
+  const performSingleStep = () => {
     if (room.status !== 'PLAYING') {
       clearInterval(stepInterval);
       return;
@@ -308,7 +321,7 @@ function executeMove(room: GameRoom, playerId: string, tokenIndex: number) {
     currentPlayer.tokens[tokenIndex] = nextStepPos;
 
     if (stepDone < totalSteps) {
-      // Broadcast intermediate single-square step ("tak-tak" one square at a time!)
+      // Broadcast intermediate single-square step ("pop" one square at a time!)
       room.lastEvent = {
         type: 'MOVE',
         playerId: currentPlayer.id,
@@ -327,10 +340,15 @@ function executeMove(room: GameRoom, playerId: string, tokenIndex: number) {
 
     let capturedSomeone = false;
     const reachedHome = nextPos === 56;
+    let landedOnSafeStar = false;
 
-    // Check capture on outer track (0..50)
+    // Check capture or safe star landing on outer track (0..50)
     if (nextPos >= 0 && nextPos <= 50) {
       const targetGlobal = getGlobalTrackIndex(currentPlayer.color, nextPos);
+      // Only trigger Safe Star stamp sound when a token walks onto a Star/Safe square from the board (NOT when exiting base onto startPos 0!)
+      if (startPos >= 0 && targetGlobal !== null && SAFE_TRACK_INDICES.has(targetGlobal)) {
+        landedOnSafeStar = true;
+      }
       if (targetGlobal !== null && !SAFE_TRACK_INDICES.has(targetGlobal)) {
         for (const other of room.players) {
           if (other.id === currentPlayer.id) continue;
@@ -407,7 +425,13 @@ function executeMove(room: GameRoom, playerId: string, tokenIndex: number) {
     }
 
     room.lastEvent = {
-      type: capturedSomeone ? 'CAPTURE' : reachedHome ? 'HOME' : 'MOVE',
+      type: capturedSomeone
+        ? 'CAPTURE'
+        : reachedHome
+        ? 'HOME'
+        : landedOnSafeStar
+        ? 'SAFE_STAR'
+        : 'MOVE',
       playerId: currentPlayer.id,
       tokenIndex,
       diceValue: dice,
@@ -419,8 +443,12 @@ function executeMove(room: GameRoom, playerId: string, tokenIndex: number) {
 
     setTimeout(() => {
       advanceTurn(room, extraTurn);
-    }, 380);
-  }, 215);
+    }, 310);
+  };
+
+  // Perform step 1 IMMEDIATELY (0ms lag on tap!) and remaining steps every 185ms like original Ludo King!
+  const stepInterval = setInterval(performSingleStep, 185);
+  performSingleStep();
 }
 
 function scheduleBotOrAutoIfNeeded(room: GameRoom) {
@@ -485,15 +513,28 @@ async function startServer() {
 
     // 1. Guest Login / Get or Create User Profile
   app.post('/api/guest-login', (req, res) => {
-    const { existingId, userId, name } = req.body || {};
+    const { existingId, userId, name, phone, age, isRegistered } = req.body || {};
     const targetId = existingId || userId;
     if (targetId && usersMap.has(targetId)) {
       const user = usersMap.get(targetId)!;
       user.isGuestSignedIn = true;
+      if (typeof name === 'string' && name.trim()) user.name = name.trim().slice(0, 18);
+      if (typeof phone === 'string' && phone.trim()) user.phone = phone.trim();
+      if (typeof age === 'number' && age > 0) user.age = age;
+      if (typeof isRegistered === 'boolean') user.isRegistered = isRegistered;
       saveUsers();
       return res.json({ user });
     }
     const newUser = createDefaultUser(name);
+    if (targetId && typeof targetId === 'string' && targetId.length >= 12) {
+      usersMap.delete(newUser.id);
+      newUser.id = targetId;
+    }
+    if (typeof phone === 'string' && phone.trim()) newUser.phone = phone.trim();
+    if (typeof age === 'number' && age > 0) newUser.age = age;
+    if (typeof isRegistered === 'boolean') newUser.isRegistered = isRegistered;
+    usersMap.set(newUser.id, newUser);
+    saveUsers();
     return res.json({ user: newUser });
   });
 
@@ -505,14 +546,20 @@ async function startServer() {
     return res.json({ user });
   });
 
-  // 2. Update User Profile (Name, Avatar, Country, Status, Selected Dice/Token/Theme)
+  // 2. Update User Profile (Name, Phone, Age, Avatar, Country, Status, Selected Dice/Token/Theme)
   app.post('/api/user/:id/update', (req, res) => {
-    const user = usersMap.get(req.params.id);
+    let user = usersMap.get(req.params.id);
     if (!user) {
-      return res.status(404).json({ error: 'User not found' });
+      user = createDefaultUser();
+      usersMap.delete(user.id);
+      user.id = req.params.id;
+      usersMap.set(user.id, user);
     }
     const {
       name,
+      phone,
+      age,
+      isRegistered,
       avatar,
       country,
       statusMessage,
@@ -524,6 +571,9 @@ async function startServer() {
     } = req.body || {};
 
     if (typeof name === 'string' && name.trim()) user.name = name.trim().slice(0, 18);
+    if (typeof phone === 'string' && phone.trim()) user.phone = phone.trim();
+    if (typeof age === 'number' && age > 0) user.age = age;
+    if (typeof isRegistered === 'boolean') user.isRegistered = isRegistered;
     if (typeof avatar === 'string' && avatar.trim()) user.avatar = avatar.trim();
     if (typeof country === 'string' && country.trim()) user.country = country.trim();
     if (typeof statusMessage === 'string') user.statusMessage = statusMessage;
@@ -946,6 +996,17 @@ async function startServer() {
     return res.json({ room });
   });
 
+  // Sync room state from Firebase Firestore (cross-device / multi-phone Play with Friends)
+  app.post('/api/rooms/sync', (req, res) => {
+    const { room } = req.body || {};
+    if (!room || !room.code) {
+      return res.status(400).json({ error: 'Invalid room payload' });
+    }
+    roomsMap.set(room.code, room);
+    broadcastRoom(room);
+    return res.json({ room });
+  });
+
   app.get('/api/controller/state', (_req, res) => {
     return res.json({
       users: Array.from(usersMap.values()),
@@ -1005,7 +1066,11 @@ async function startServer() {
               if (p && !p.isBot) {
                 p.missedTurns = 0;
               }
-              executeRoll(room, targetPlayerId);
+              const forcedVal =
+                typeof msg.forcedValue === 'number' && msg.forcedValue >= 1 && msg.forcedValue <= 6
+                  ? msg.forcedValue
+                  : undefined;
+              executeRoll(room, targetPlayerId, forcedVal);
             }
             break;
           }

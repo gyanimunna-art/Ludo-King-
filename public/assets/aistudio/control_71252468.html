@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Ludo Manual Controller</title>
+    <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@700;800;900&family=Sora:wght@600;700;800&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --red-glow: #FF1744;
+            --red-deep: #C8002A;
+            --pink-rose: #FF2A7A;
+            --green-pro: #00D26A;
+            --green-dark: #009E4F;
+            --green-soft: #E6FBF0;
+            --pure-white: #FFFFFF;
+            --ink-black: #0C0E14;
+            --ink-muted: #5A6475;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: 'Sora', sans-serif;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        html, body {
+            width: 100%;
+            height: 100%;
+            background: transparent;
+            overflow: hidden;
+        }
+
+        /* ================= FLOATING MANUAL CONTROLLER ================= */
+        .running-border-box {
+            padding: 2.5px;
+            border-radius: 19px;
+            background: linear-gradient(120deg, var(--red-glow), var(--pink-rose), var(--green-pro), var(--red-glow));
+            background-size: 300% 300%;
+            animation: borderCornerRun 3s linear infinite;
+            box-shadow: 0 14px 36px rgba(200, 0, 42, 0.32), 0 4px 12px rgba(0, 0, 0, 0.16);
+        }
+
+        #floating-controller {
+            display: block;
+            width: 230px;
+            position: fixed;
+            top: 70px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 9000;
+            touch-action: none;
+        }
+
+        .ctrl-inner {
+            background: linear-gradient(180deg, #FFFFFF 0%, #FFF4F7 100%);
+            border-radius: 17px;
+            padding: 8px;
+            color: var(--ink-black);
+            overflow: hidden;
+        }
+
+        .ctrl-top-bar {
+            background: linear-gradient(135deg, #FF1744 0%, #E00B3C 55%, #FF2A7A 100%);
+            border-radius: 11px;
+            padding: 6px 8px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 6px;
+            cursor: move;
+            box-shadow: 0 4px 12px rgba(224, 11, 60, 0.28);
+        }
+
+        .ctrl-brand {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            min-width: 0;
+        }
+
+        .ctrl-avatar {
+            width: 25px;
+            height: 25px;
+            border-radius: 50%;
+            border: 1.5px solid var(--pure-white);
+            overflow: hidden;
+            flex-shrink: 0;
+            background: var(--pure-white);
+        }
+
+        .ctrl-avatar img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .ctrl-id-wrap {
+            min-width: 0;
+        }
+
+        .ctrl-title {
+            font-family: 'Montserrat', sans-serif;
+            font-size: 8.8px;
+            font-weight: 900;
+            color: var(--pure-white);
+            letter-spacing: 0.6px;
+            line-height: 1.15;
+        }
+
+        .ctrl-uid {
+            font-family: 'Montserrat', sans-serif;
+            font-size: 7.8px;
+            font-weight: 700;
+            color: rgba(255, 255, 255, 0.92);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            max-width: 92px;
+            min-height: 10px;
+        }
+
+        .status-pill {
+            border-radius: 20px;
+            padding: 2.5px 7px;
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            font-family: 'Montserrat', sans-serif;
+            font-size: 7.2px;
+            font-weight: 900;
+            background: var(--green-pro);
+            color: var(--pure-white);
+            box-shadow: 0 0 10px rgba(0, 210, 106, 0.6);
+            flex-shrink: 0;
+            letter-spacing: 0.5px;
+        }
+
+        .status-dot {
+            width: 5px;
+            height: 5px;
+            border-radius: 50%;
+            background: var(--pure-white);
+            animation: pulseDot 0.9s infinite alternate;
+        }
+
+        /* DETAILS BAR ABOVE NUMBERS */
+        .ctrl-details-box {
+            background: var(--pure-white);
+            border: 1.5px solid rgba(255, 23, 68, 0.2);
+            border-radius: 10px;
+            padding: 5.5px 7px;
+            margin-bottom: 7px;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .cd-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-family: 'Montserrat', sans-serif;
+            font-size: 7.8px;
+            font-weight: 800;
+            color: var(--ink-muted);
+            letter-spacing: 0.3px;
+        }
+
+        .cd-row b {
+            color: var(--ink-black);
+            font-weight: 900;
+        }
+
+        .cd-green { color: var(--green-dark) !important; }
+        .cd-red { color: var(--red-deep) !important; }
+
+        .cd-divider {
+            height: 1px;
+            background: rgba(255, 23, 68, 0.12);
+        }
+
+        /* MANUAL 1-6 DICE BOX */
+        .manual-stage-box {
+            background: var(--pure-white);
+            border: 1.5px solid rgba(255, 23, 68, 0.2);
+            border-radius: 12px;
+            padding: 8px;
+            margin-bottom: 7px;
+        }
+
+        .manual-top-caption {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 7px;
+            padding-bottom: 5px;
+            border-bottom: 1px dashed rgba(255, 23, 68, 0.2);
+        }
+
+        .mtc-title {
+            font-family: 'Montserrat', sans-serif;
+            font-size: 8.2px;
+            font-weight: 900;
+            color: var(--red-deep);
+            letter-spacing: 0.5px;
+        }
+
+        .mtc-ready {
+            font-family: 'Montserrat', sans-serif;
+            font-size: 7.5px;
+            font-weight: 900;
+            color: var(--green-dark);
+            background: var(--green-soft);
+            padding: 2px 6px;
+            border-radius: 10px;
+        }
+
+        .dice-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 7px;
+        }
+
+        .dice-num-btn {
+            background: linear-gradient(145deg, #FF244C 0%, #E0002D 60%, #FF1E56 100%);
+            color: var(--pure-white);
+            border: none;
+            border-radius: 11px;
+            height: 46px;
+            font-family: 'Montserrat', sans-serif;
+            font-size: 21px;
+            font-weight: 900;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 5px 14px rgba(255, 23, 68, 0.36);
+            transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background 0.15s ease, box-shadow 0.16s ease;
+        }
+
+        /* Tapped state: Black + Shrink for 1 second */
+        .dice-num-btn.tapped-black {
+            background: linear-gradient(145deg, #18181B 0%, #050507 100%);
+            color: var(--pure-white);
+            transform: scale(0.86);
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+        }
+
+        /* HIDE & EXIT BUTTONS */
+        .ctrl-bottom-actions {
+            display: flex;
+            gap: 6px;
+        }
+
+        .btn-ctrl-hide {
+            flex: 1;
+            padding: 8.5px 6px;
+            border-radius: 9px;
+            border: none;
+            background: linear-gradient(135deg, #00D26A 0%, #00A854 100%);
+            color: var(--pure-white);
+            font-family: 'Montserrat', sans-serif;
+            font-size: 9px;
+            font-weight: 900;
+            text-transform: uppercase;
+            letter-spacing: 0.6px;
+            cursor: pointer;
+            box-shadow: 0 4px 10px rgba(0, 210, 106, 0.3);
+        }
+
+        .btn-ctrl-exit {
+            flex: 1;
+            padding: 8.5px 6px;
+            border-radius: 9px;
+            border: none;
+            background: var(--ink-black);
+            color: var(--pure-white);
+            font-family: 'Montserrat', sans-serif;
+            font-size: 9px;
+            font-weight: 900;
+            text-transform: uppercase;
+            letter-spacing: 0.6px;
+            cursor: pointer;
+            box-shadow: 0 4px 10px rgba(12, 14, 20, 0.24);
+        }
+
+        .btn-ctrl-hide:active, .btn-ctrl-exit:active {
+            transform: scale(0.95);
+        }
+
+        /* MINIMIZED FLOATING BUBBLE */
+        #controller-bubble {
+            display: none;
+            width: 50px;
+            height: 50px;
+            border-radius: 50%;
+            padding: 2.5px;
+            position: fixed;
+            top: 95px;
+            right: 12px;
+            z-index: 9500;
+            cursor: pointer;
+            touch-action: none;
+            background: linear-gradient(135deg, var(--red-glow), var(--pink-rose), var(--green-pro));
+            box-shadow: 0 8px 22px rgba(255, 23, 68, 0.45);
+        }
+
+        #controller-bubble img {
+            width: 100%;
+            height: 100%;
+            border-radius: 50%;
+            object-fit: cover;
+            border: 2px solid var(--pure-white);
+        }
+
+        .bubble-tag {
+            position: absolute;
+            bottom: -5px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: var(--red-deep);
+            border: 1px solid var(--pure-white);
+            color: var(--pure-white);
+            font-family: 'Montserrat', sans-serif;
+            font-size: 6.5px;
+            font-weight: 900;
+            padding: 1px 6px;
+            border-radius: 6px;
+            white-space: nowrap;
+        }
+
+        /* BOTTOM NAVIGATION BAR NOTIFICATION (e.g. 6 DONE) */
+        #nav-done-toast {
+            position: fixed;
+            bottom: 14px;
+            left: 50%;
+            transform: translateX(-50%) translateY(20px);
+            opacity: 0;
+            pointer-events: none;
+            background: rgba(12, 14, 20, 0.95);
+            backdrop-filter: blur(8px);
+            color: var(--pure-white);
+            border: 1.5px solid rgba(0, 210, 106, 0.8);
+            padding: 8.5px 18px;
+            border-radius: 30px;
+            font-family: 'Montserrat', sans-serif;
+            font-size: 12.5px;
+            font-weight: 900;
+            letter-spacing: 0.9px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            z-index: 10001;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35), 0 0 14px rgba(0, 210, 106, 0.25);
+            transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+            white-space: nowrap;
+        }
+
+        #nav-done-toast.show {
+            opacity: 1;
+            transform: translateX(-50%) translateY(0);
+        }
+
+        .done-check-dot {
+            width: 17px;
+            height: 17px;
+            border-radius: 50%;
+            background: var(--green-pro);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--pure-white);
+        }
+
+        @keyframes borderCornerRun {
+            0% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+
+        @keyframes pulseDot {
+            0% { opacity: 0.45; }
+            100% { opacity: 1; }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- BOTTOM NAVIGATION BAR NOTIFICATION -->
+    <div id="nav-done-toast">
+        <span class="done-check-dot">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+        </span>
+        <span id="nav-done-text">6 DONE</span>
+    </div>
+
+    <!-- FLOATING MANUAL CONTROLLER -->
+    <div id="floating-controller" class="running-border-box">
+        <div class="ctrl-inner">
+            <div class="ctrl-top-bar">
+                <div class="ctrl-brand">
+                    <div class="ctrl-avatar">
+                        <img src="https://i.supaimg.com/7476596c-0dc0-4047-81db-54f6d0845ec5/49c3822a-9d17-4ae1-a8da-156741f8f9f7.gif" alt="Controller">
+                    </div>
+                    <div class="ctrl-id-wrap">
+                        <div class="ctrl-title">LUDO CONTROLLER</div>
+                        <!-- Developer can auto-inject Player ID into #fc-profile-display or via setPlayerId(id) -->
+                        <div class="ctrl-uid" id="fc-profile-display">ID: </div>
+                    </div>
+                </div>
+                <div class="status-pill">
+                    <span class="status-dot"></span>
+                    <span>ACTIVE</span>
+                </div>
+            </div>
+
+            <div class="ctrl-details-box">
+                <div class="cd-row">
+                    <span>SERVER: <b class="cd-green">ONLINE</b></span>
+                    <span>PING: <b class="cd-green" id="fc-live-ping">14ms</b></span>
+                </div>
+                <div class="cd-divider"></div>
+                <div class="cd-row">
+                    <span>ENGINE: <b class="cd-red">SYNCED</b></span>
+                    <span><b>MANUAL MODE</b></span>
+                </div>
+            </div>
+
+            <div class="manual-stage-box">
+                <div class="manual-top-caption">
+                    <span class="mtc-title">DICE INJECTOR (1-6)</span>
+                    <span class="mtc-ready">SHIELD ON</span>
+                </div>
+                <div class="dice-grid">
+                    <button class="dice-num-btn" onclick="tapManualDice(1, this)">1</button>
+                    <button class="dice-num-btn" onclick="tapManualDice(2, this)">2</button>
+                    <button class="dice-num-btn" onclick="tapManualDice(3, this)">3</button>
+                    <button class="dice-num-btn" onclick="tapManualDice(4, this)">4</button>
+                    <button class="dice-num-btn" onclick="tapManualDice(5, this)">5</button>
+                    <button class="dice-num-btn" onclick="tapManualDice(6, this)">6</button>
+                </div>
+            </div>
+
+            <div class="ctrl-bottom-actions">
+                <button class="btn-ctrl-hide" id="hideControllerBtn">HIDE</button>
+                <button class="btn-ctrl-exit" id="exitControllerBtn">EXIT</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MINIMIZED FLOATING BUBBLE -->
+    <div id="controller-bubble">
+        <img src="https://i.supaimg.com/7476596c-0dc0-4047-81db-54f6d0845ec5/49c3822a-9d17-4ae1-a8da-156741f8f9f7.gif" alt="Ludo">
+        <span class="bubble-tag">LUDO</span>
+    </div>
+
+    <script>
+        let diceTapTimers = {};
+        let navToastTimer = null;
+
+        // ================= DEVELOPER HOOKS (FOR APP INTEGRATION) =================
+        // App developer can call window.setPlayerId("USER_ID") to auto-fill detected ID
+        window.setPlayerId = function(playerId) {
+            const el = document.getElementById('fc-profile-display');
+            if (el) el.innerText = 'ID: ' + (playerId || '');
+        };
+
+        // Optional hook: Developer can override this or listen to 'ludoDiceSelected' event
+        window.onDiceSelected = function(num) {
+            if (window.Android && typeof window.Android.setNextDice === 'function') {
+                window.Android.setNextDice(num);
+            }
+            window.dispatchEvent(new CustomEvent('ludoDiceSelected', { detail: { dice: num } }));
+        };
+
+        // Live Ping Indicator
+        setInterval(() => {
+            const pingEl = document.getElementById('fc-live-ping');
+            if (pingEl) {
+                pingEl.innerText = (Math.floor(Math.random() * 9) + 11) + 'ms';
+            }
+        }, 2800);
+
+        // Bottom Navigation Bar Notification
+        function showNavDoneNotification(num) {
+            const el = document.getElementById('nav-done-toast');
+            const txt = document.getElementById('nav-done-text');
+
+            clearTimeout(navToastTimer);
+            el.classList.remove('show');
+            void el.offsetWidth;
+
+            txt.innerText = num + ' DONE';
+            el.classList.add('show');
+
+            navToastTimer = setTimeout(() => {
+                el.classList.remove('show');
+            }, 1800);
+        }
+
+        // Manual Dice Tap (Red -> Black + Shrink for 1s + Bottom Done Notification)
+        function tapManualDice(num, btnEl) {
+            if (diceTapTimers[num]) {
+                clearTimeout(diceTapTimers[num]);
+            }
+
+            btnEl.classList.remove('tapped-black');
+            void btnEl.offsetWidth;
+            btnEl.classList.add('tapped-black');
+
+            diceTapTimers[num] = setTimeout(() => {
+                btnEl.classList.remove('tapped-black');
+                delete diceTapTimers[num];
+            }, 1000);
+
+            showNavDoneNotification(num);
+            if (typeof window.onDiceSelected === 'function') {
+                window.onDiceSelected(num);
+            }
+        }
+
+        // Smooth Touch Dragging (Floating Panel & Minimized Bubble)
+        function enableWebDrag(el) {
+            let startX = 0, startY = 0, initLeft = 0, initTop = 0, isDown = false, moved = false;
+            el.addEventListener('touchstart', e => {
+                if (e.target.tagName === 'BUTTON') return;
+                isDown = true;
+                moved = false;
+                const t = e.touches[0];
+                const rect = el.getBoundingClientRect();
+                el.style.transform = 'none';
+                el.style.left = rect.left + 'px';
+                el.style.top = rect.top + 'px';
+                el.style.right = 'auto';
+                startX = t.clientX;
+                startY = t.clientY;
+                initLeft = rect.left;
+                initTop = rect.top;
+            }, { passive: true });
+
+            el.addEventListener('touchmove', e => {
+                if (!isDown) return;
+                const t = e.touches[0];
+                const dx = t.clientX - startX;
+                const dy = t.clientY - startY;
+                if (Math.abs(dx) > 4 || Math.abs(dy) > 4) moved = true;
+                el.style.left = (initLeft + dx) + 'px';
+                el.style.top = (initTop + dy) + 'px';
+                e.preventDefault();
+            }, { passive: false });
+
+            el.addEventListener('touchend', () => {
+                isDown = false;
+                el.dataset.dragged = moved ? '1' : '0';
+            });
+        }
+
+        enableWebDrag(document.getElementById('floating-controller'));
+        enableWebDrag(document.getElementById('controller-bubble'));
+
+        // HIDE & EXIT Controls
+        document.getElementById('hideControllerBtn').onclick = () => {
+            document.getElementById('floating-controller').style.display = 'none';
+            document.getElementById('controller-bubble').style.display = 'block';
+        };
+
+        document.getElementById('controller-bubble').onclick = function() {
+            if (this.dataset.dragged === '1') {
+                this.dataset.dragged = '0';
+                return;
+            }
+            this.style.display = 'none';
+            document.getElementById('floating-controller').style.display = 'block';
+        };
+
+        document.getElementById('exitControllerBtn').onclick = () => {
+            document.getElementById('floating-controller').style.display = 'none';
+            document.getElementById('controller-bubble').style.display = 'none';
+            if (window.Android && typeof window.Android.closeController === 'function') {
+                window.Android.closeController();
+            }
+        };
+    </script>
+</body>
+</html>
