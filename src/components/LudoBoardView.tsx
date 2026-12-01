@@ -66,6 +66,7 @@ const PLAYER_BORDER_COLOR: Record<PlayerColor, string> = {
 
 const DICE_PRELOAD_URLS = [
   ...['blue', 'green', 'red', 'yellow'].flatMap((c) => [
+    `/assets/ludo/tokens/pin_${c}.png`,
     `/assets/ludo/dice/cube_${c}_1.png`,
     `/assets/ludo/dice/cube_${c}_2.png`,
     `/assets/ludo/dice/cube_${c}_3.png`,
@@ -80,6 +81,14 @@ const DICE_PRELOAD_URLS = [
     `/assets/ludo/dice/cube_${c}_roll_6.png`,
   ]),
 ];
+
+// Keep permanent references so V8 / Android WebView garbage collection never purges dice textures mid-game
+const PERSISTENT_DICE_CACHE: HTMLImageElement[] = DICE_PRELOAD_URLS.map((src) => {
+  const img = new Image();
+  img.src = src;
+  return img;
+});
+void PERSISTENT_DICE_CACHE;
 
 // Exact 6x6 Home Base Yard bounds inside the 15x15 Ludo Board for the Active Turn Blink Animation
 const BASE_YARD_BOUNDS: Record<
@@ -107,17 +116,18 @@ function getHudCurrencyFontClass(formatted: string): string {
 const LocationPinToken: React.FC<{
   color: PlayerColor;
   isMovable: boolean;
+  canTap: boolean;
   isHopping: boolean;
   stackOffsetPct: number;
   isStacked: boolean;
   onClick?: () => void;
-}> = ({ color, isMovable, isHopping, stackOffsetPct, isStacked, onClick }) => {
+}> = ({ color, isMovable, canTap, isHopping, stackOffsetPct, isStacked, onClick }) => {
   const scaleFactor = isStacked ? 0.88 : 1;
 
   return (
     <div
       onClick={(e) => {
-        if (onClick) {
+        if (canTap && onClick) {
           e.stopPropagation();
           onClick();
         }
@@ -128,15 +138,17 @@ const LocationPinToken: React.FC<{
         transform: `translate3d(${stackOffsetPct}%, 0, 0)`,
       }}
       className={`relative select-none ${
-        isMovable
+        canTap
           ? 'pointer-events-auto cursor-pointer z-40'
+          : isMovable
+          ? 'pointer-events-none z-40'
           : isHopping
           ? 'pointer-events-none z-30'
           : 'pointer-events-none z-20'
       }`}
     >
-      {/* Precise non-overlapping touch target so ONLY the tapped Goti moves */}
-      {isMovable && (
+      {/* Precise non-overlapping touch target so ONLY the active turn player's tapped Goti moves */}
+      {canTap && (
         <div
           style={{
             left: isStacked ? '-4%' : '-12%',
@@ -148,7 +160,7 @@ const LocationPinToken: React.FC<{
         />
       )}
 
-      {/* Authentic Ludo King Rotating Black-and-White Segmented Ring UNDERNEATH the 3D Pin Base when movable (z-0) */}
+      {/* Authentic Ludo King Rotating Black-and-White Segmented Ring UNDERNEATH the 3D Pin Base when movable (visible for BOTH user AND opponent!) */}
       {isMovable && (
         <div
           style={{
@@ -233,10 +245,13 @@ const AvatarTurnTimer: React.FC<{
       return;
     }
     const totalDuration = 14000;
+    // Anchor countdown to local performance.now() whenever turnDeadline updates so cross-phone clock skew never breaks the timer ring
+    const startPerf = performance.now();
     let rafId = 0;
 
-    const tick = () => {
-      const remaining = Math.max(0, turnDeadline - Date.now());
+    const tick = (nowPerf: number) => {
+      const elapsed = Math.max(0, nowPerf - startPerf);
+      const remaining = Math.max(0, totalDuration - elapsed);
       const pct = Math.min(1, Math.max(0, remaining / totalDuration));
       const isLowTime = pct <= 0.28;
 
@@ -313,8 +328,8 @@ const AvatarTurnTimer: React.FC<{
 
 /**
  * 100% Authentic 3D Colored Die Cube:
- * - Jumps up ONCE with smooth GPU CSS animation (.animate-dice-jump) and lands cleanly on the exact rolled face.
- * - Remembers the last rolled face between turns so it NEVER flashes a fake "4" or double number!
+ * - Permanently mounted <img> node (never unmounted via changing React key) so the dice NEVER disappears mid-game on Vercel / mobile data!
+ * - Jumps up smoothly with GPU animation and lands cleanly on the exact rolled face.
  */
 const CenterColoredDice: React.FC<{
   value: number | null;
@@ -324,9 +339,15 @@ const CenterColoredDice: React.FC<{
   onRoll: () => void;
 }> = ({ value, rolling, color, canRoll, onRoll }) => {
   const [rollFrame, setRollFrame] = useState<number>(1);
-  const [rollSeq, setRollSeq] = useState<number>(0);
+  const [visualRolling, setVisualRolling] = useState<boolean>(false);
   const lastFaceRef = useRef<number>(6);
   const tapLockRef = useRef<boolean>(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+
+  const safeColor: PlayerColor =
+    color === 'blue' || color === 'green' || color === 'red' || color === 'yellow'
+      ? color
+      : 'blue';
 
   // Only update displayed final number when NOT rolling so the die never flashes two numbers!
   if (!rolling && value !== null && value >= 1 && value <= 6) {
@@ -334,24 +355,66 @@ const CenterColoredDice: React.FC<{
   }
 
   useEffect(() => {
+    if (canRoll && !rolling) {
+      tapLockRef.current = false;
+    }
+  }, [canRoll, rolling, value]);
+
+  useEffect(() => {
     if (!rolling) {
       tapLockRef.current = false;
+      setVisualRolling(false);
       setRollFrame(1);
       return;
     }
-    // Increment rollSeq so the CSS .animate-dice-jump restarts fresh on EVERY single roll even after 100+ turns!
-    setRollSeq((s) => s + 1);
+
+    setVisualRolling(true);
     setRollFrame(1);
+
+    // Trigger hardware-accelerated jump on the persistent <img> node without unmounting it
+    if (imgRef.current && typeof imgRef.current.animate === 'function') {
+      try {
+        imgRef.current.animate(
+          [
+            { transform: 'translate3d(0, 2%, 0) scale(0.92)' },
+            { transform: 'translate3d(0, -14%, 0) scale(1.12)', offset: 0.45 },
+            { transform: 'translate3d(0, -6%, 0) scale(1.05)', offset: 0.78 },
+            { transform: 'translate3d(0, 0%, 0) scale(1.0)' },
+          ],
+          { duration: 340, easing: 'cubic-bezier(0.22, 0.61, 0.36, 1)' }
+        );
+      } catch {
+        // ignore animation error on older WebViews
+      }
+    }
+
     const interval = setInterval(() => {
-      setRollFrame((prev) => (prev < 6 ? prev + 1 : 6));
+      setRollFrame((prev) => (prev < 6 ? prev + 1 : 1));
     }, 52);
-    return () => clearInterval(interval);
+
+    // Watchdog: even if a network packet lags on Vercel, land cleanly on the static cube face after 450ms
+    const watchdog = setTimeout(() => {
+      setVisualRolling(false);
+      tapLockRef.current = false;
+    }, 460);
+
+    return () => {
+      clearInterval(interval);
+      clearTimeout(watchdog);
+    };
   }, [rolling]);
 
-  const face = !rolling && value !== null && value >= 1 && value <= 6 ? value : lastFaceRef.current;
-  const imgSrc = rolling
-    ? `/assets/ludo/dice/cube_${color}_roll_${rollFrame}.png`
-    : `/assets/ludo/dice/cube_${color}_${face}.png`;
+  const rawFace =
+    !visualRolling && value !== null && value >= 1 && value <= 6
+      ? value
+      : lastFaceRef.current;
+  const safeFace = rawFace >= 1 && rawFace <= 6 ? rawFace : 6;
+  const safeFrame = rollFrame >= 1 && rollFrame <= 6 ? rollFrame : 1;
+
+  const staticSrc = `/assets/ludo/dice/cube_${safeColor}_${safeFace}.png`;
+  const imgSrc = visualRolling
+    ? `/assets/ludo/dice/cube_${safeColor}_roll_${safeFrame}.png`
+    : staticSrc;
 
   return (
     <button
@@ -373,16 +436,20 @@ const CenterColoredDice: React.FC<{
       title={canRoll ? 'Tap to Roll Dice' : 'Dice'}
     >
       <img
-        key={rolling ? `rolling_${rollSeq}` : 'static_dice'}
+        ref={imgRef}
         src={imgSrc}
-        alt={`Dice ${face}`}
-        style={{
-          width: rolling ? '90%' : '62%',
-          height: rolling ? '94%' : '68%',
+        onError={(e) => {
+          const target = e.currentTarget;
+          if (!target.src.endsWith(staticSrc)) {
+            target.src = staticSrc;
+          }
         }}
-        className={`object-contain pointer-events-none select-none drop-shadow-[0_4px_6px_rgba(0,0,0,0.5)] ${
-          rolling ? 'animate-dice-jump' : ''
-        }`}
+        alt={`Dice ${safeFace}`}
+        style={{
+          width: visualRolling ? '88%' : '64%',
+          height: visualRolling ? '92%' : '70%',
+        }}
+        className="object-contain pointer-events-none select-none drop-shadow-[0_4px_6px_rgba(0,0,0,0.5)]"
         draggable={false}
       />
     </button>
@@ -571,10 +638,13 @@ export const LudoBoardView: React.FC<{
 
   const canRoll =
     isMyTurn && !room.hasRolled && !room.isRolling && !room.isMoving && room.status === 'PLAYING';
-  const validMoves =
-    isMyTurn && room.hasRolled && !room.isMoving && room.diceValue
+
+  // Compute movable tokens for the active turn player so BOTH phones see the rotating circle under movable Gotis!
+  const activeTurnValidMoves =
+    room.hasRolled && !room.isRolling && !room.isMoving && room.diceValue
       ? getValidTokenMoves(currentPlayer, room.diceValue, room.players)
       : [];
+  const validMoves = isMyTurn ? activeTurnValidMoves : [];
 
   // Map Left HUD = Local User, Right HUD = Opponent (supports Blue/Green AND Red/Yellow combinations!)
   const leftPlayer = room.players.find((p) => p.id === user.id) || room.players[0];
@@ -586,7 +656,7 @@ export const LudoBoardView: React.FC<{
 
   // Safe single-Goti click handler (guarantees only the exact tapped token moves once per roll)
   const handleTokenTap = (tokenIndex: number) => {
-    if (moveLockedRef.current || !room.hasRolled || room.isRolling || room.isMoving) return;
+    if (!isMyTurn || moveLockedRef.current || !room.hasRolled || room.isRolling || room.isMoving) return;
     if (!validMoves.includes(tokenIndex)) return;
     moveLockedRef.current = true;
     onMoveToken(tokenIndex);
@@ -602,6 +672,7 @@ export const LudoBoardView: React.FC<{
     row: number;
     inBase: boolean;
     isMovable: boolean;
+    canTap: boolean;
     posKey: string;
   }[] = [];
 
@@ -630,10 +701,12 @@ export const LudoBoardView: React.FC<{
 
       const isMovable =
         currentPlayer?.id === p.id &&
-        isMyTurn &&
         room.hasRolled &&
+        !room.isRolling &&
         !room.isMoving &&
-        validMoves.includes(tIdx);
+        activeTurnValidMoves.includes(tIdx);
+
+      const canTap = isMovable && isMyTurn;
 
       rawTokens.push({
         key,
@@ -643,6 +716,7 @@ export const LudoBoardView: React.FC<{
         row,
         inBase,
         isMovable,
+        canTap,
         posKey,
       });
     });
@@ -920,10 +994,11 @@ export const LudoBoardView: React.FC<{
               <LocationPinToken
                 color={tk.color}
                 isMovable={tk.isMovable}
+                canTap={tk.canTap}
                 isHopping={Boolean(hoppingKeys[tk.key])}
                 stackOffsetPct={stackOffsetPct}
                 isStacked={isStacked}
-                onClick={tk.isMovable ? () => handleTokenTap(tk.tokenIndex) : undefined}
+                onClick={tk.canTap ? () => handleTokenTap(tk.tokenIndex) : undefined}
               />
             </div>
           );

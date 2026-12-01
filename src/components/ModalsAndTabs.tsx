@@ -13,6 +13,17 @@ const AVATAR_LIST = [
   '/assets/ludo/avatar_p6.png',
 ];
 
+const PROFILE_PRELOAD_CACHE: HTMLImageElement[] = [
+  '/assets/ludo/screens/statistics_modal.jpg',
+  '/assets/ludo/screens/edit_profile_modal.jpg',
+  ...AVATAR_LIST,
+].map((src) => {
+  const img = new Image();
+  img.src = src;
+  return img;
+});
+void PROFILE_PRELOAD_CACHE;
+
 function getDiamondFontClass(formatted: string): string {
   if (formatted.length >= 10) return 'text-[9px] tracking-tighter';
   if (formatted.length >= 8) return 'text-[10px] tracking-tight';
@@ -203,6 +214,27 @@ export const ProfileModal: React.FC<{
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const openEditProfile = () => {
+    soundManager.playClick();
+    setEditName(user.name);
+    setEditAvatar(user.avatar);
+    setIsEditing(true);
+  };
+
+  const handleSaveEdit = () => {
+    soundManager.playClick();
+    const cleanName = editName.trim() || user.name || 'Hammer';
+    const cleanBio = editBio.trim() || 'Ready, Set, Ludo!';
+    onUpdateUser({
+      name: cleanName,
+      bio: cleanBio,
+      statusMessage: cleanBio,
+      avatar: editAvatar,
+    });
+    setIsEditing(false);
+    onShowToast('Profile Updated!');
+  };
+
   if (isEditing) {
     return (
       <div className="absolute inset-0 z-40 overflow-hidden bg-[#02091c]">
@@ -220,20 +252,26 @@ export const ProfileModal: React.FC<{
           value={editName}
           maxLength={16}
           onChange={(e) => setEditName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              handleSaveEdit();
+            }
+          }}
           style={{ left: '28.5%', top: '30.5%', width: '46.2%', height: '4.3%' }}
-          className="absolute bg-white text-[#072563] font-extrabold text-sm px-2.5 rounded-lg outline-none border-2 border-[#f4c032]"
+          className="absolute z-30 bg-white text-[#072563] font-extrabold text-sm px-2.5 rounded-lg outline-none border-2 border-[#f4c032]"
         />
 
         {/* Avatar Grid Selection over SELECT PROFILE PICTURE section */}
         <div
           style={{ left: '12.5%', top: '44.2%', width: '74.5%', height: '21.0%' }}
-          className="absolute bg-[#072a6e]/95 rounded-lg p-1.5 grid grid-cols-4 gap-1.5 items-center justify-items-center overflow-y-auto"
+          className="absolute z-30 bg-[#072a6e]/95 rounded-lg p-1.5 grid grid-cols-4 gap-1.5 items-center justify-items-center overflow-y-auto"
         >
           {AVATAR_LIST.map((av) => {
             const selected = editAvatar === av;
             return (
               <button
                 key={av}
+                type="button"
                 onClick={() => {
                   soundManager.playClick();
                   setEditAvatar(av);
@@ -257,29 +295,22 @@ export const ProfileModal: React.FC<{
 
         {/* Continue / Save Button Hitbox */}
         <button
-          onClick={() => {
-            soundManager.playClick();
-            onUpdateUser({
-              name: editName.trim() || 'Hammer',
-              bio: editBio.trim() || 'Ready, Set, Ludo!',
-              avatar: editAvatar,
-            });
-            setIsEditing(false);
-            onShowToast('Profile Updated!');
-          }}
-          style={{ left: '31.5%', top: '84.5%', width: '37.0%', height: '5.5%' }}
-          className="absolute cursor-pointer bg-transparent"
+          type="button"
+          onClick={handleSaveEdit}
+          style={{ left: '27.0%', top: '82.5%', width: '46.0%', height: '7.5%' }}
+          className="absolute z-30 cursor-pointer bg-transparent active:scale-95 transition-transform"
           title="Save Profile"
         />
 
-        {/* Top-Left Back / Close Area */}
+        {/* Top-Right Close [X] & Top Back Area */}
         <button
+          type="button"
           onClick={() => {
             soundManager.playClick();
             setIsEditing(false);
           }}
-          style={{ left: '0%', top: '0%', width: '100%', height: '14%' }}
-          className="absolute cursor-pointer bg-transparent"
+          style={{ left: '0%', top: '0%', width: '100%', height: '21%' }}
+          className="absolute z-20 cursor-pointer bg-transparent"
           title="Back"
         />
       </div>
@@ -343,9 +374,10 @@ export const ProfileModal: React.FC<{
 
       {/* Live Avatar inside Profile Frame */}
       <div
-        onClick={() => setIsEditing(true)}
+        onClick={openEditProfile}
         style={{ left: '10.5%', top: '24.8%', width: '19.6%', height: '8.8%' }}
         className="absolute rounded-[10px] overflow-hidden cursor-pointer"
+        title="Tap to change Avatar & Name"
       >
         <img
           src={user.avatar}
@@ -357,8 +389,10 @@ export const ProfileModal: React.FC<{
 
       {/* Live User Name Overlay */}
       <div
+        onClick={openEditProfile}
         style={{ left: '40.5%', top: '24.3%', width: '44.0%', height: '2.4%' }}
-        className="absolute bg-[#0b4bb5] flex items-center"
+        className="absolute bg-[#0b4bb5] flex items-center cursor-pointer"
+        title="Tap to edit Name"
       >
         <span className="text-white font-black text-[16px] leading-none drop-shadow">
           {user.name}
@@ -395,8 +429,10 @@ export const ProfileModal: React.FC<{
 
       {/* Live Bio / Status Line */}
       <div
+        onClick={openEditProfile}
         style={{ left: '32.5%', top: '30.8%', width: '49.5%', height: '2.4%' }}
-        className="absolute bg-white flex items-center"
+        className="absolute bg-white flex items-center cursor-pointer"
+        title="Tap to edit Profile"
       >
         <span className="text-[#0c2d6e] font-bold text-[12px] leading-none truncate">
           {user.bio || 'Ready, Set, Ludo!'}
@@ -405,12 +441,10 @@ export const ProfileModal: React.FC<{
 
       {/* Blue Pencil Edit Bio / Profile Button */}
       <button
-        onClick={() => {
-          soundManager.playClick();
-          setIsEditing(true);
-        }}
-        style={{ left: '83.5%', top: '30.5%', width: '7.5%', height: '3.2%' }}
-        className="absolute cursor-pointer bg-transparent"
+        type="button"
+        onClick={openEditProfile}
+        style={{ left: '82.0%', top: '29.8%', width: '9.5%', height: '4.2%' }}
+        className="absolute cursor-pointer bg-transparent active:scale-90 transition-transform"
         title="Edit Bio & Name"
       />
 

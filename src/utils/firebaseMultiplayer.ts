@@ -10,6 +10,8 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
   GameRoom,
+  GameSubMode,
+  LobbyType,
   PlayerColor,
   UserProfile,
 } from '../types/game';
@@ -28,11 +30,24 @@ export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 
 const TURN_DURATION_MS = 14000;
 
+const BOT_PROFILES = [
+  { name: 'Rahul Sharma', avatar: '/assets/ludo/avatar_p4.png', coins: 8450, diamonds: 150 },
+  { name: 'Priya Verma', avatar: '/assets/ludo/avatar_tyra.png', coins: 12400, diamonds: 210 },
+  { name: 'Vikram Singh', avatar: '/assets/ludo/avatar_p2.png', coins: 6320, diamonds: 95 },
+];
+
+let lastMonotonicTs = 0;
+export function nextMonotonicTimestamp(): number {
+  const now = Date.now();
+  lastMonotonicTs = Math.max(now, lastMonotonicTs + 1);
+  return lastMonotonicTs;
+}
+
 function sanitizeData<T>(obj: T): Record<string, unknown> {
   return JSON.parse(
     JSON.stringify({
       ...obj,
-      updatedAt: Date.now(),
+      updatedAt: nextMonotonicTimestamp(),
     })
   );
 }
@@ -61,10 +76,26 @@ export async function getUserFromFirestore(userId: string): Promise<UserProfile 
 
 export async function saveRoomToFirestore(room: GameRoom): Promise<void> {
   try {
+    const stamped = sanitizeData(room);
+    room.updatedAt = stamped.updatedAt as number;
     const roomRef = doc(db, 'rooms', room.code);
-    await setDoc(roomRef, sanitizeData(room));
+    await setDoc(roomRef, stamped);
   } catch (err) {
     console.error('Firestore saveRoom error:', err);
+  }
+}
+
+function commitRoomUpdate(
+  room: GameRoom,
+  onLocalUpdate?: (updated: GameRoom) => void
+): void {
+  room.updatedAt = nextMonotonicTimestamp();
+  const clone: GameRoom = JSON.parse(JSON.stringify(room));
+  if (onLocalUpdate) {
+    onLocalUpdate(clone);
+  }
+  if (room.type === 'FRIENDS' || room.type === 'TEAM_UP') {
+    void saveRoomToFirestore(clone);
   }
 }
 
@@ -100,13 +131,118 @@ export function subscribeToFirestoreRoom(
   );
 }
 
-function assignNextPlayerColor(room: GameRoom): PlayerColor {
+export function assignNextPlayerColor(room: GameRoom): PlayerColor {
   if (room.players.length === 1) {
     return getOppositeColor(room.players[0].color);
   }
   const used = new Set(room.players.map((p) => p.color));
   const allColors: PlayerColor[] = ['blue', 'green', 'red', 'yellow'];
   return allColors.find((c) => !used.has(c)) || 'green';
+}
+
+export function createRoomClientSide(
+  user: UserProfile,
+  opts: {
+    mode: 'online' | 'friends' | 'computer' | 'passnplay' | 'teamup';
+    subMode: GameSubMode;
+    maxPlayers: 2 | 3 | 4 | 5 | 6;
+    entryAmount: number;
+    hostColor: PlayerColor;
+    passNPlayNames?: string[];
+  }
+): GameRoom {
+  const code = Math.floor(1000000 + Math.random() * 90000000)
+    .toString()
+    .padStart(8, '0')
+    .slice(0, 8);
+  const modeMap: Record<string, LobbyType> = {
+    online: 'ONLINE',
+    friends: 'FRIENDS',
+    computer: 'COMPUTER',
+    passnplay: 'PASS_N_PLAY',
+    teamup: 'TEAM_UP',
+  };
+  const type: LobbyType = modeMap[opts.mode] || 'FRIENDS';
+  const maxP: 2 | 4 = opts.maxPlayers >= 3 ? 4 : 2;
+  const hostName =
+    type === 'PASS_N_PLAY' && opts.passNPlayNames?.[0]?.trim()
+      ? opts.passNPlayNames[0].trim()
+      : user.name;
+
+  const created: GameRoom = {
+    code,
+    type,
+    gameMode: opts.subMode,
+    maxPlayers: maxP,
+    entryAmount: opts.entryAmount,
+    winAmount:
+      maxP === 2
+        ? Math.round(opts.entryAmount * 1.9)
+        : Math.round(opts.entryAmount * 3.6),
+    voiceChat: false,
+    status:
+      type === 'ONLINE'
+        ? 'MATCHMAKING'
+        : type === 'FRIENDS' || type === 'TEAM_UP'
+        ? 'WAITING'
+        : 'PLAYING',
+    hostId: user.id,
+    players: [
+      {
+        id: user.id,
+        name: hostName,
+        avatar: user.avatar,
+        color: opts.hostColor,
+        isBot: false,
+        isConnected: true,
+        coins: Math.max(0, user.coins - opts.entryAmount),
+        diamonds: user.diamonds,
+        tokens: getInitialTokensForMode(opts.subMode),
+        kills: 0,
+        autoPlay: false,
+        missedTurns: 0,
+      },
+    ],
+    turnIndex: 0,
+    diceValue: null,
+    isRolling: false,
+    isMoving: false,
+    hasRolled: false,
+    consecutiveSixes: 0,
+    turnDeadline: Date.now() + TURN_DURATION_MS,
+    winnerId: null,
+    updatedAt: nextMonotonicTimestamp(),
+  };
+
+  if (type === 'COMPUTER' || type === 'PASS_N_PLAY') {
+    const needed = maxP - 1;
+    for (let i = 0; i < needed; i++) {
+      const nextColor = assignNextPlayerColor(created);
+      const botInfo = BOT_PROFILES[i % BOT_PROFILES.length];
+      const customName = opts.passNPlayNames?.[i + 1]?.trim();
+      created.players.push({
+        id: type === 'COMPUTER' ? `bot_${i + 1}_${code}` : `local_${i + 2}_${code}`,
+        name:
+          type === 'COMPUTER'
+            ? `Computer ${i + 1}`
+            : customName || `Player ${i + 2}`,
+        avatar: botInfo.avatar,
+        color: nextColor,
+        isBot: type === 'COMPUTER',
+        isConnected: true,
+        coins: botInfo.coins,
+        diamonds: botInfo.diamonds,
+        tokens: getInitialTokensForMode(opts.subMode),
+        kills: 0,
+        autoPlay: false,
+        missedTurns: 0,
+      });
+    }
+    created.status = 'PLAYING';
+    created.turnDeadline = Date.now() + TURN_DURATION_MS;
+  }
+
+  return created;
 }
 
 export async function joinRoomInFirestore(
@@ -169,7 +305,8 @@ export async function startRoomInFirestore(code: string): Promise<GameRoom | nul
 export async function rollDiceInFirestore(
   roomSnapshot: GameRoom,
   playerId: string,
-  forcedValue?: number
+  forcedValue?: number,
+  onLocalUpdate?: (room: GameRoom) => void
 ): Promise<void> {
   const room: GameRoom = JSON.parse(JSON.stringify(roomSnapshot));
   if (room.status !== 'PLAYING') return;
@@ -193,9 +330,9 @@ export async function rollDiceInFirestore(
 
   room.isRolling = true;
   room.diceValue = rolled;
-  await saveRoomToFirestore(room);
+  commitRoomUpdate(room, onLocalUpdate);
 
-  setTimeout(async () => {
+  setTimeout(() => {
     if (rolled === 6) {
       room.consecutiveSixes += 1;
       if (room.consecutiveSixes >= 3) {
@@ -209,8 +346,8 @@ export async function rollDiceInFirestore(
           details: 'Three 6s! Turn skipped',
           timestamp: Date.now(),
         };
-        await saveRoomToFirestore(room);
-        setTimeout(async () => {
+        commitRoomUpdate(room, onLocalUpdate);
+        setTimeout(() => {
           room.turnIndex = (room.turnIndex + 1) % room.players.length;
           room.consecutiveSixes = 0;
           room.diceValue = null;
@@ -218,7 +355,7 @@ export async function rollDiceInFirestore(
           room.isRolling = false;
           room.isMoving = false;
           room.turnDeadline = Date.now() + TURN_DURATION_MS;
-          await saveRoomToFirestore(room);
+          commitRoomUpdate(room, onLocalUpdate);
         }, 700);
         return;
       }
@@ -243,10 +380,10 @@ export async function rollDiceInFirestore(
       movable.length === 1 ||
       (movable.length > 1 && uniqueMovablePositions.size === 1 && !uniqueMovablePositions.has(-1));
 
-    await saveRoomToFirestore(room);
+    commitRoomUpdate(room, onLocalUpdate);
 
     if (movable.length === 0) {
-      setTimeout(async () => {
+      setTimeout(() => {
         room.turnIndex = (room.turnIndex + 1) % room.players.length;
         room.consecutiveSixes = 0;
         room.diceValue = null;
@@ -254,18 +391,18 @@ export async function rollDiceInFirestore(
         room.isRolling = false;
         room.isMoving = false;
         room.turnDeadline = Date.now() + TURN_DURATION_MS;
-        await saveRoomToFirestore(room);
-      }, 750);
+        commitRoomUpdate(room, onLocalUpdate);
+      }, 720);
     } else if (isSingleAutoMove) {
       setTimeout(() => {
-        moveTokenInFirestore(room, playerId, movable[0]);
-      }, 260);
+        void moveTokenInFirestore(room, playerId, movable[0], onLocalUpdate);
+      }, 360);
     } else if (currentPlayer.isBot || currentPlayer.autoPlay) {
       const chosen = chooseSmartTokenMove(room, currentPlayer, rolled);
       if (chosen !== null) {
         setTimeout(() => {
-          moveTokenInFirestore(room, playerId, chosen);
-        }, 340);
+          void moveTokenInFirestore(room, playerId, chosen, onLocalUpdate);
+        }, 420);
       }
     }
   }, 340);
@@ -274,7 +411,8 @@ export async function rollDiceInFirestore(
 export async function moveTokenInFirestore(
   roomSnapshot: GameRoom,
   playerId: string,
-  tokenIndex: number
+  tokenIndex: number,
+  onLocalUpdate?: (room: GameRoom) => void
 ): Promise<void> {
   const room: GameRoom = JSON.parse(JSON.stringify(roomSnapshot));
   if (room.status !== 'PLAYING') return;
@@ -296,6 +434,7 @@ export async function moveTokenInFirestore(
   room.hasRolled = false;
   room.isMoving = true;
 
+  // Step-by-step hop animation without blocking on mobile network roundtrips
   for (let step = 1; step <= totalSteps; step++) {
     const nextStepPos = startPos === -1 ? 0 : startPos + step;
     currentPlayer.tokens[tokenIndex] = nextStepPos;
@@ -308,8 +447,8 @@ export async function moveTokenInFirestore(
         diceValue: 1,
         timestamp: Date.now(),
       };
-      await saveRoomToFirestore(room);
-      await new Promise((r) => setTimeout(r, 185));
+      commitRoomUpdate(room, onLocalUpdate);
+      await new Promise((r) => setTimeout(r, 155));
     }
   }
 
@@ -352,7 +491,7 @@ export async function moveTokenInFirestore(
       diceValue: dice,
       timestamp: Date.now(),
     };
-    await saveRoomToFirestore(room);
+    commitRoomUpdate(room, onLocalUpdate);
     return;
   }
 
@@ -371,9 +510,9 @@ export async function moveTokenInFirestore(
   };
 
   const extraTurn = dice === 6 || capturedSomeone || reachedHome;
-  await saveRoomToFirestore(room);
+  commitRoomUpdate(room, onLocalUpdate);
 
-  setTimeout(async () => {
+  setTimeout(() => {
     if (!extraTurn) {
       room.turnIndex = (room.turnIndex + 1) % room.players.length;
       room.consecutiveSixes = 0;
@@ -383,6 +522,6 @@ export async function moveTokenInFirestore(
     room.isRolling = false;
     room.isMoving = false;
     room.turnDeadline = Date.now() + TURN_DURATION_MS;
-    await saveRoomToFirestore(room);
-  }, 310);
+    commitRoomUpdate(room, onLocalUpdate);
+  }, 280);
 }

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { UserProfile, GameRoom, GameSubMode, PlayerColor, LobbyType } from './types/game';
+import { UserProfile, GameRoom, GameSubMode, PlayerColor } from './types/game';
 import { soundManager } from './utils/soundManager';
 import {
   getInitialTokensForMode,
@@ -13,6 +13,9 @@ import {
   subscribeToFirestoreRoom,
   rollDiceInFirestore,
   moveTokenInFirestore,
+  createRoomClientSide,
+  assignNextPlayerColor,
+  nextMonotonicTimestamp,
 } from './utils/firebaseMultiplayer';
 import { FloatingController } from './components/FloatingController';
 import { RegistrationModal } from './components/RegistrationModal';
@@ -80,6 +83,18 @@ const PRELOAD_IMAGES = [
   '/assets/ludo/screens/social_friends.jpg',
 ];
 
+function persistLocalUserProfile(profile: UserProfile): void {
+  try {
+    localStorage.setItem('ludo_king_guest_id', profile.id);
+    if (profile.isRegistered) {
+      localStorage.setItem('ludo_king_registered_v1', 'true');
+    }
+    localStorage.setItem('ludo_king_user_profile', JSON.stringify(profile));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 function getOrCreateLocalFallbackUser(): UserProfile {
   let savedId = localStorage.getItem('ludo_king_guest_id');
   if (!savedId || savedId.length !== 24) {
@@ -89,30 +104,16 @@ function getOrCreateLocalFallbackUser(): UserProfile {
     savedId = '69b8' + randHex;
     localStorage.setItem('ludo_king_guest_id', savedId);
   }
-  let cachedName = 'Hammer';
-  let cachedPhone: string | undefined = undefined;
-  let cachedAge: number | undefined = undefined;
+
   const isReg = localStorage.getItem('ludo_king_registered_v1') === 'true';
-  try {
-    const rawProfile = localStorage.getItem('ludo_king_user_profile');
-    if (rawProfile) {
-      const parsed = JSON.parse(rawProfile);
-      if (parsed.name) cachedName = parsed.name;
-      if (parsed.phone) cachedPhone = parsed.phone;
-      if (parsed.age) cachedAge = Number(parsed.age);
-    }
-  } catch {
-    // ignore parse error
-  }
-  return {
+  const baseUser: UserProfile = {
     id: savedId,
-    name: cachedName,
-    phone: cachedPhone,
-    age: cachedAge,
+    name: 'Hammer',
     isRegistered: isReg,
     avatar: '/assets/ludo/avatar_hammer.png',
     country: 'India',
     statusMessage: 'Ready, Set, Ludo!',
+    bio: 'Ready, Set, Ludo!',
     gender: 'male',
     level: 1,
     xp: 105,
@@ -140,6 +141,32 @@ function getOrCreateLocalFallbackUser(): UserProfile {
     gameHistory: [],
     createdAt: Date.now(),
   };
+
+  try {
+    const rawProfile = localStorage.getItem('ludo_king_user_profile');
+    if (rawProfile) {
+      const parsed = JSON.parse(rawProfile);
+      return {
+        ...baseUser,
+        ...parsed,
+        id: savedId,
+        name: parsed.name || baseUser.name,
+        avatar: parsed.avatar || baseUser.avatar,
+        bio: parsed.bio || parsed.statusMessage || baseUser.bio,
+        statusMessage: parsed.statusMessage || parsed.bio || baseUser.statusMessage,
+        coins: typeof parsed.coins === 'number' ? parsed.coins : baseUser.coins,
+        diamonds: typeof parsed.diamonds === 'number' ? parsed.diamonds : baseUser.diamonds,
+        isRegistered: Boolean(isReg || parsed.isRegistered),
+        stats: {
+          ...baseUser.stats,
+          ...(parsed.stats || {}),
+        },
+      };
+    }
+  } catch {
+    // ignore parse error
+  }
+  return baseUser;
 }
 
 export default function App() {
@@ -156,8 +183,8 @@ export default function App() {
   // Active multiplayer / local room state
   const [activeRoom, setActiveRoom] = useState<GameRoom | null>(null);
   const [inWaitingLobby, setInWaitingLobby] = useState(false);
-  const wsRef = useRef<WebSocket | null>(null);
   const forcedNextDiceRef = useRef<number | null>(null);
+  const rewardedRoomCodeRef = useRef<string | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -166,60 +193,43 @@ export default function App() {
     }, 2200);
   }, []);
 
-  // Authenticate or sync persistent 24-char hex Profile with backend & Firebase Firestore
+  // Sync persistent 24-char hex Profile with localStorage & Firebase Firestore (Zero /api/* wait for Vercel & APK!)
   const loginAsGuest = useCallback(async (existingId?: string | null) => {
     try {
-      let cachedMeta: { name?: string; phone?: string; age?: number; isRegistered?: boolean } = {};
-      try {
-        const raw = localStorage.getItem('ludo_king_user_profile');
-        if (raw) cachedMeta = JSON.parse(raw);
-      } catch {
-        // ignore
-      }
+      const targetId = existingId || localStorage.getItem('ludo_king_guest_id');
+      if (!targetId) return null;
 
-      // Check if user profile already exists in Firebase Firestore
-      if (existingId) {
-        const fsUser = await getUserFromFirestore(existingId);
-        if (fsUser && fsUser.isRegistered) {
-          cachedMeta = {
-            name: fsUser.name,
-            phone: fsUser.phone,
-            age: fsUser.age,
-            isRegistered: true,
+      const fsUser = await getUserFromFirestore(targetId);
+      if (fsUser) {
+        setUser((prev) => {
+          const merged: UserProfile = {
+            ...prev,
+            ...fsUser,
+            id: targetId,
+            name: prev.name !== 'Hammer' ? prev.name : fsUser.name || prev.name,
+            avatar:
+              prev.avatar !== '/assets/ludo/avatar_hammer.png'
+                ? prev.avatar
+                : fsUser.avatar || prev.avatar,
+            coins: Math.max(prev.coins, fsUser.coins || 0),
+            diamonds: Math.max(prev.diamonds, fsUser.diamonds || 0),
+            isRegistered: Boolean(prev.isRegistered || fsUser.isRegistered),
           };
-          localStorage.setItem('ludo_king_registered_v1', 'true');
-          localStorage.setItem('ludo_king_user_profile', JSON.stringify(cachedMeta));
-          setIsRegistered(true);
-        }
-      }
-
-      const res = await fetch('/api/guest-login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userId: existingId || undefined,
-          ...cachedMeta,
-        }),
-      });
-      const data = await res.json();
-      if (data.user) {
-        localStorage.setItem('ludo_king_guest_id', data.user.id);
-        setUser((prev) => ({
-          ...data.user,
-          name: cachedMeta.name || data.user.name || prev.name,
-          phone: cachedMeta.phone || data.user.phone || prev.phone,
-          age: cachedMeta.age || data.user.age || prev.age,
-          isRegistered: Boolean(cachedMeta.isRegistered || data.user.isRegistered || prev.isRegistered),
-        }));
-        return data.user as UserProfile;
+          persistLocalUserProfile(merged);
+          if (merged.isRegistered) {
+            setIsRegistered(true);
+          }
+          return merged;
+        });
+        return fsUser;
       }
     } catch (e) {
-      console.error('Guest login error:', e);
+      console.error('Firestore profile sync error:', e);
     }
     return null;
   }, []);
 
-  // Complete First-Time Player Registration (saves Name, Mobile Number, Age & Profile ID to Firebase Firestore)
+  // Complete First-Time Player Registration (saves Name, Mobile Number, Age & Profile ID to localStorage + Firebase Firestore)
   const handleCompleteRegistration = async (details: {
     name: string;
     phone: string;
@@ -233,79 +243,21 @@ export default function App() {
       isRegistered: true,
     };
 
-    localStorage.setItem('ludo_king_guest_id', updatedProfile.id);
-    localStorage.setItem('ludo_king_registered_v1', 'true');
-    localStorage.setItem(
-      'ludo_king_user_profile',
-      JSON.stringify({
-        id: updatedProfile.id,
-        name: details.name,
-        phone: details.phone,
-        age: details.age,
-        isRegistered: true,
-      })
-    );
-
+    persistLocalUserProfile(updatedProfile);
     setUser(updatedProfile);
     setIsRegistered(true);
 
-    // 1. Save registered player profile to Firebase Firestore /users/{id}
-    await saveUserToFirestore(updatedProfile);
-
-    // 2. Sync with backend
-    try {
-      const res = await fetch(`/api/user/${updatedProfile.id}/update`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: details.name,
-          phone: details.phone,
-          age: details.age,
-          isRegistered: true,
-        }),
-      });
-      const data = await res.json();
-      if (data.user) {
-        setUser({
-          ...data.user,
-          phone: details.phone,
-          age: details.age,
-          isRegistered: true,
-        });
-      }
-    } catch (e) {
-      console.error('Backend registration sync error:', e);
-    }
+    // Save registered player profile to Firebase Firestore /users/{id} in background
+    void saveUserToFirestore(updatedProfile);
 
     showToast(`Welcome ${details.name}! Profile ID: ${updatedProfile.id.slice(0, 10)}...`);
   };
 
   // Handle Manual Dice Selection from Floating Ludo Controller (1 - 6)
-  const handleSelectForcedDice = useCallback(
-    (diceNum: number) => {
-      if (diceNum < 1 || diceNum > 6) return;
-      forcedNextDiceRef.current = diceNum;
-
-      if (activeRoom) {
-        const targetPlayerId =
-          activeRoom.type === 'PASS_N_PLAY'
-            ? activeRoom.players[activeRoom.turnIndex]?.id || user.id
-            : user.id;
-
-        // Sync forced dice with backend for Online / Computer / Pass N Play / Friends
-        fetch('/api/controller/force-dice', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            roomCode: activeRoom.code,
-            userId: targetPlayerId,
-            diceValue: diceNum,
-          }),
-        }).catch(() => {});
-      }
-    },
-    [activeRoom, user.id]
-  );
+  const handleSelectForcedDice = useCallback((diceNum: number) => {
+    if (diceNum < 1 || diceNum > 6) return;
+    forcedNextDiceRef.current = diceNum;
+  }, []);
 
   // Preload core screens & run fast boot splash sequence -> opens directly onto Home Screen
   useEffect(() => {
@@ -315,7 +267,7 @@ export default function App() {
     });
 
     const savedId = localStorage.getItem('ludo_king_guest_id');
-    loginAsGuest(savedId);
+    void loginAsGuest(savedId);
 
     const t1 = setTimeout(() => {
       setBootStage((prev) => (prev === 'gametion' ? 'ludoking' : prev));
@@ -353,153 +305,176 @@ export default function App() {
     }
   }, [isPlayingOnBoard]);
 
-  // Connect WebSocket on port 3000 for real-time Room Code & Online Multiplayer
+  // Award match winnings & update stats automatically when a match finishes
   useEffect(() => {
-    if (!user) return;
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${proto}//${window.location.host}/ws`;
-    const ws = new WebSocket(wsUrl);
-    wsRef.current = ws;
+    if (!activeRoom || activeRoom.status !== 'FINISHED' || !activeRoom.winnerId) return;
+    if (rewardedRoomCodeRef.current === activeRoom.code) return;
+    rewardedRoomCodeRef.current = activeRoom.code;
 
-    ws.onopen = () => {
-      ws.send(JSON.stringify({ type: 'auth', userId: user.id }));
-      if (activeRoom) {
-        ws.send(JSON.stringify({ type: 'room:subscribe', code: activeRoom.code, userId: user.id }));
-      }
-    };
+    const didWin = activeRoom.winnerId === user.id;
+    setUser((prev) => {
+      const nextUser: UserProfile = {
+        ...prev,
+        coins: didWin ? prev.coins + (activeRoom.winAmount || 0) : prev.coins,
+        stats: {
+          ...prev.stats,
+          gamesWon: didWin ? prev.stats.gamesWon + 1 : prev.stats.gamesWon,
+          gamesLost: didWin ? prev.stats.gamesLost : prev.stats.gamesLost + 1,
+          winStreak: didWin ? prev.stats.winStreak + 1 : 0,
+        },
+      };
+      persistLocalUserProfile(nextUser);
+      void saveUserToFirestore(nextUser);
+      return nextUser;
+    });
+  }, [activeRoom?.status, activeRoom?.winnerId, activeRoom?.code, activeRoom?.winAmount, user.id]);
 
-    ws.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data);
-        if (msg.type === 'room:state' && msg.room) {
-          const updatedRoom: GameRoom = msg.room;
-          setActiveRoom((prev) => {
-            if (
-              prev &&
-              prev.type === 'FRIENDS' &&
-              prev.status === 'WAITING' &&
-              updatedRoom.players.length > prev.players.length
-            ) {
-              soundManager.playPlayerJoin();
-            }
-            return updatedRoom;
-          });
-          if (
-            updatedRoom.type === 'FRIENDS' ||
-            updatedRoom.type === 'TEAM_UP'
-          ) {
-            saveRoomToFirestore(updatedRoom);
-          }
-          if (updatedRoom.status === 'PLAYING') {
-            setInWaitingLobby(false);
-          }
-          if (updatedRoom.status === 'FINISHED') {
-            loginAsGuest(user.id);
-          }
-        }
-      } catch (err) {
-        console.error('WS message parse error:', err);
-      }
-    };
-
-    return () => {
-      ws.close();
-    };
-  }, [user?.id, loginAsGuest]);
-
-  // Subscribe to WebSocket AND Firebase Firestore real-time room document whenever activeRoom code changes
+  // Subscribe to Firebase Firestore real-time room document for 2-phone Play with Friends / Team Up multiplayer
   useEffect(() => {
     if (!activeRoom?.code || !user) return;
+    if (activeRoom.type !== 'FRIENDS' && activeRoom.type !== 'TEAM_UP') return;
 
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(
-        JSON.stringify({
-          type: 'room:subscribe',
-          code: activeRoom.code,
-          userId: user.id,
-        })
-      );
-    }
-
-    // Real-time Firebase Firestore listener for 2-device Play with Friends / Team Up multiplayer
-    if (activeRoom.type === 'FRIENDS' || activeRoom.type === 'TEAM_UP') {
-      const unsub = subscribeToFirestoreRoom(activeRoom.code, (remoteRoom) => {
-        setActiveRoom((prev) => {
-          if (!prev || prev.code !== remoteRoom.code) return prev;
-          if (
-            prev.status === 'WAITING' &&
-            remoteRoom.players.length > prev.players.length
-          ) {
-            soundManager.playPlayerJoin();
-          }
-          if (prev.status === 'WAITING' && remoteRoom.status === 'PLAYING') {
-            soundManager.stopBgm();
-          }
-          return remoteRoom;
-        });
-
-        if (remoteRoom.status === 'PLAYING') {
-          setInWaitingLobby(false);
+    const unsub = subscribeToFirestoreRoom(activeRoom.code, (remoteRoom) => {
+      setActiveRoom((prev) => {
+        if (!prev || prev.code !== remoteRoom.code) return prev;
+        // Ignore stale out-of-order Firestore snapshots so an older isRolling: true packet NEVER overwrites hasRolled: true!
+        if (
+          prev.updatedAt &&
+          remoteRoom.updatedAt &&
+          remoteRoom.updatedAt < prev.updatedAt
+        ) {
+          return prev;
         }
-
-        // Keep local backend memory synced with Firestore room state
-        fetch('/api/rooms/sync', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ room: remoteRoom }),
-        }).catch(() => {});
+        if (
+          prev.status === 'WAITING' &&
+          remoteRoom.players.length > prev.players.length
+        ) {
+          soundManager.playPlayerJoin();
+        }
+        if (prev.status === 'WAITING' && remoteRoom.status === 'PLAYING') {
+          soundManager.stopBgm();
+        }
+        return remoteRoom;
       });
 
-      return () => {
-        unsub();
-      };
-    }
+      if (remoteRoom.status === 'PLAYING') {
+        setInWaitingLobby(false);
+      }
+    });
+
+    return () => {
+      unsub();
+    };
   }, [activeRoom?.code, activeRoom?.type, user?.id]);
 
-  // Turn timer & AutoPlay watcher for Firebase Firestore rooms (FRIENDS / TEAM_UP)
+  // Stuck-state Watchdog: if a brief mobile network drop ever leaves isRolling or isMoving stuck true, auto-recover cleanly
   useEffect(() => {
-    if (
-      !activeRoom ||
-      (activeRoom.type !== 'FRIENDS' && activeRoom.type !== 'TEAM_UP') ||
-      activeRoom.status !== 'PLAYING'
-    ) {
+    if (!activeRoom || activeRoom.status !== 'PLAYING') return;
+
+    if (activeRoom.isRolling) {
+      const rollWatchdog = setTimeout(() => {
+        setActiveRoom((prev) => {
+          if (!prev || !prev.isRolling) return prev;
+          const recovered: GameRoom = {
+            ...prev,
+            isRolling: false,
+            hasRolled: prev.diceValue !== null,
+            updatedAt: nextMonotonicTimestamp(),
+          };
+          if (recovered.type === 'FRIENDS' || recovered.type === 'TEAM_UP') {
+            void saveRoomToFirestore(recovered);
+          }
+          return recovered;
+        });
+      }, 850);
+      return () => clearTimeout(rollWatchdog);
+    }
+
+    if (activeRoom.isMoving) {
+      const moveWatchdog = setTimeout(() => {
+        setActiveRoom((prev) => {
+          if (!prev || !prev.isMoving) return prev;
+          const recovered: GameRoom = {
+            ...prev,
+            isMoving: false,
+            updatedAt: nextMonotonicTimestamp(),
+          };
+          if (recovered.type === 'FRIENDS' || recovered.type === 'TEAM_UP') {
+            void saveRoomToFirestore(recovered);
+          }
+          return recovered;
+        });
+      }, 2400);
+      return () => clearTimeout(moveWatchdog);
+    }
+  }, [activeRoom?.isRolling, activeRoom?.isMoving, activeRoom?.status]);
+
+  // Universal Turn Timer & Bot/AutoPlay Watcher across ALL game modes (Clock-Skew-Free!)
+  useEffect(() => {
+    if (!activeRoom || activeRoom.status !== 'PLAYING') {
       return;
     }
 
     const currentPlayer = activeRoom.players[activeRoom.turnIndex];
     if (!currentPlayer) return;
 
-    // If current player has AutoPlay enabled or is a simulated friend bot, roll automatically on their turn
+    const isLocalMode =
+      activeRoom.type === 'ONLINE' ||
+      activeRoom.type === 'COMPUTER' ||
+      activeRoom.type === 'PASS_N_PLAY';
+
+    const shouldDriveBotOrAuto =
+      isLocalMode ||
+      currentPlayer.id === user.id ||
+      (currentPlayer.isBot && activeRoom.hostId === user.id);
+
+    // 1. If current player is a Bot (Online / Computer / Simulated Friend) or has AutoPlay enabled, roll automatically
     if (
       (currentPlayer.isBot || currentPlayer.autoPlay) &&
       !activeRoom.hasRolled &&
       !activeRoom.isRolling &&
       !activeRoom.isMoving &&
-      (currentPlayer.id === user.id || activeRoom.hostId === user.id)
+      shouldDriveBotOrAuto
     ) {
       const autoTimer = setTimeout(() => {
+        const isUserControlledTurn =
+          currentPlayer.id === user.id ||
+          (activeRoom.type === 'PASS_N_PLAY' && !currentPlayer.isBot);
         const forcedVal =
-          currentPlayer.id === user.id && forcedNextDiceRef.current
+          isUserControlledTurn && forcedNextDiceRef.current
             ? forcedNextDiceRef.current
             : undefined;
-        if (currentPlayer.id === user.id) {
+        if (isUserControlledTurn) {
           forcedNextDiceRef.current = null;
         }
-        rollDiceInFirestore(activeRoom, currentPlayer.id, forcedVal);
-      }, 750);
+        void rollDiceInFirestore(activeRoom, currentPlayer.id, forcedVal, setActiveRoom);
+      }, 680);
       return () => clearTimeout(autoTimer);
     }
 
-    // Watch 14s turn deadline expiration
-    const remaining = Math.max(250, activeRoom.turnDeadline - Date.now() + 200);
+    // 2. 14-Second Turn Expiration Timer using local elapsed time (immune to clock skew between two Android phones!)
+    const shouldDriveTimeout =
+      isLocalMode ||
+      currentPlayer.id === user.id ||
+      (currentPlayer.isBot && activeRoom.hostId === user.id);
+
+    if (!shouldDriveTimeout || activeRoom.isRolling || activeRoom.isMoving) {
+      return;
+    }
+
     const timeoutTimer = setTimeout(() => {
-      if (
-        activeRoom.status === 'PLAYING' &&
-        !activeRoom.isRolling &&
-        !activeRoom.isMoving &&
-        (currentPlayer.id === user.id || activeRoom.hostId === user.id)
-      ) {
-        const nextRoom: GameRoom = JSON.parse(JSON.stringify(activeRoom));
+      setActiveRoom((prev) => {
+        if (
+          !prev ||
+          prev.status !== 'PLAYING' ||
+          prev.isRolling ||
+          prev.isMoving ||
+          prev.turnIndex !== activeRoom.turnIndex ||
+          prev.hasRolled !== activeRoom.hasRolled
+        ) {
+          return prev;
+        }
+        const nextRoom: GameRoom = JSON.parse(JSON.stringify(prev));
         const cp = nextRoom.players[nextRoom.turnIndex];
         if (cp) {
           cp.missedTurns = Math.min(5, (cp.missedTurns || 0) + 1);
@@ -517,39 +492,44 @@ export default function App() {
         nextRoom.isRolling = false;
         nextRoom.isMoving = false;
         nextRoom.turnDeadline = Date.now() + 14000;
-        saveRoomToFirestore(nextRoom);
-      }
-    }, remaining);
+        nextRoom.updatedAt = nextMonotonicTimestamp();
+        if (nextRoom.type === 'FRIENDS' || nextRoom.type === 'TEAM_UP') {
+          void saveRoomToFirestore(nextRoom);
+        }
+        return nextRoom;
+      });
+    }, 14250);
 
     return () => clearTimeout(timeoutTimer);
   }, [
-    activeRoom,
+    activeRoom?.code,
+    activeRoom?.status,
+    activeRoom?.turnIndex,
+    activeRoom?.hasRolled,
+    activeRoom?.isRolling,
+    activeRoom?.isMoving,
+    activeRoom?.consecutiveSixes,
     user.id,
   ]);
 
-  // Update user profile helper
-  const handleUpdateUser = async (patch: Partial<UserProfile>) => {
+  // Update user profile helper (0ms instant local + localStorage + background Firestore sync, zero /api/* lag!)
+  const handleUpdateUser = (patch: Partial<UserProfile>) => {
     if (!user) return;
-    const nextUser = { ...user, ...patch };
-    setUser(nextUser);
-    saveUserToFirestore(nextUser);
-    try {
-      const res = await fetch(`/api/user/${user.id}/update`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(patch),
-      });
-      const data = await res.json();
-      if (data.user) {
-        setUser((prev) => ({ ...prev, ...data.user, ...patch }));
-      }
-    } catch (e) {
-      console.error('Update user failed:', e);
-    }
+    setUser((prev) => {
+      const nextUser: UserProfile = {
+        ...prev,
+        ...patch,
+        bio: patch.bio ?? patch.statusMessage ?? prev.bio,
+        statusMessage: patch.statusMessage ?? patch.bio ?? prev.statusMessage,
+      };
+      persistLocalUserProfile(nextUser);
+      void saveUserToFirestore(nextUser);
+      return nextUser;
+    });
   };
 
-  // Free unlock / free coins / free diamonds helper (Optimistic instant UI update + backend sync)
-  const handleFreeUnlock = async (payload: {
+  // Free unlock / free coins / free diamonds helper (0ms instant UI update + localStorage + Firestore persistence!)
+  const handleFreeUnlock = (payload: {
     addCoins?: number;
     addDiamonds?: number;
     diceId?: number;
@@ -561,34 +541,44 @@ export default function App() {
     if (!user) return;
     soundManager.playCoinCollect();
 
-    // Instant optimistic update so the top bar coin/diamond numbers increase immediately on tap
-    setUser((prev) => ({
-      ...prev,
-      coins: prev.coins + (payload.addCoins || 0),
-      diamonds: prev.diamonds + (payload.addDiamonds || 0),
-      kingPassUnlocked: payload.kingPass ? true : prev.kingPassUnlocked,
-    }));
+    setUser((prev) => {
+      const dId = payload.diceId ? String(payload.diceId) : undefined;
+      const unlockedDice =
+        dId && !prev.unlockedDice.includes(dId)
+          ? [...prev.unlockedDice, dId]
+          : prev.unlockedDice;
+      const unlockedTokens =
+        payload.tokenId && !prev.unlockedTokens.includes(payload.tokenId)
+          ? [...prev.unlockedTokens, payload.tokenId]
+          : prev.unlockedTokens;
+      const unlockedThemes =
+        payload.themeId && !prev.unlockedThemes.includes(payload.themeId)
+          ? [...prev.unlockedThemes, payload.themeId]
+          : prev.unlockedThemes;
+
+      const nextUser: UserProfile = {
+        ...prev,
+        coins: prev.coins + (payload.addCoins || 0),
+        diamonds: prev.diamonds + (payload.addDiamonds || 0),
+        kingPassUnlocked: payload.kingPass ? true : prev.kingPassUnlocked,
+        unlockedDice,
+        selectedDice: dId || prev.selectedDice,
+        unlockedTokens,
+        selectedToken: payload.tokenId || prev.selectedToken,
+        unlockedThemes,
+        selectedTheme: payload.themeId || prev.selectedTheme,
+      };
+      persistLocalUserProfile(nextUser);
+      void saveUserToFirestore(nextUser);
+      return nextUser;
+    });
 
     if (payload.label) {
       showToast(payload.label);
     }
-
-    try {
-      const res = await fetch(`/api/user/${user.id}/unlock`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json();
-      if (data.user) {
-        setUser(data.user);
-      }
-    } catch (e) {
-      console.error('Free unlock error:', e);
-    }
   };
 
-  // Create Room (Online, Friends, Team Up, Computer, Pass N Play)
+  // Create Room (Online, Friends, Team Up, Computer, Pass N Play - 100% Instant Client + Firestore!)
   const handleCreateRoom = async (opts: {
     mode: 'online' | 'friends' | 'computer' | 'passnplay' | 'teamup';
     subMode: GameSubMode;
@@ -599,94 +589,33 @@ export default function App() {
   }) => {
     if (!user) return;
     soundManager.playClick();
-    try {
-      const res = await fetch('/api/rooms/create', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userId: user.id,
-          ...opts,
-        }),
+
+    // Deduct entry coins locally if applicable
+    if (opts.entryAmount > 0 && user.coins >= opts.entryAmount) {
+      setUser((prev) => {
+        const nextUser: UserProfile = {
+          ...prev,
+          coins: Math.max(0, prev.coins - opts.entryAmount),
+        };
+        persistLocalUserProfile(nextUser);
+        void saveUserToFirestore(nextUser);
+        return nextUser;
       });
-      const data = await res.json();
-      if (data.user) {
-        setUser(data.user);
-      }
-      if (data.room) {
-        const created: GameRoom = data.room;
-        if (created.type === 'FRIENDS' || created.type === 'TEAM_UP') {
-          await saveRoomToFirestore(created);
-        }
-        setActiveModal(null);
-        setActiveRoom(created);
-        if (created.status === 'WAITING' || created.status === 'MATCHMAKING') {
-          setInWaitingLobby(true);
-        } else {
-          setInWaitingLobby(false);
-          soundManager.stopBgm();
-        }
-        return;
-      }
-    } catch (e) {
-      console.error('Create room backend fallback to Firestore:', e);
     }
 
-    // Pure client/Firestore fallback (e.g. if running inside standalone Android APK without local Express server)
-    const code = Math.floor(1000000 + Math.random() * 90000000)
-      .toString()
-      .padStart(8, '0')
-      .slice(0, 8);
-    const modeMap: Record<string, LobbyType> = {
-      online: 'ONLINE',
-      friends: 'FRIENDS',
-      computer: 'COMPUTER',
-      passnplay: 'PASS_N_PLAY',
-      teamup: 'TEAM_UP',
-    };
-    const type: LobbyType = modeMap[opts.mode] || 'FRIENDS';
-    const maxP: 2 | 4 = opts.maxPlayers === 4 ? 4 : 2;
-    const created: GameRoom = {
-      code,
-      type,
-      gameMode: opts.subMode,
-      maxPlayers: maxP,
-      entryAmount: opts.entryAmount,
-      winAmount: maxP === 2 ? Math.round(opts.entryAmount * 1.9) : Math.round(opts.entryAmount * 3.6),
-      voiceChat: false,
-      status: type === 'ONLINE' ? 'MATCHMAKING' : type === 'FRIENDS' || type === 'TEAM_UP' ? 'WAITING' : 'PLAYING',
-      hostId: user.id,
-      players: [
-        {
-          id: user.id,
-          name: user.name,
-          avatar: user.avatar,
-          color: opts.hostColor,
-          isBot: false,
-          isConnected: true,
-          coins: Math.max(0, user.coins - opts.entryAmount),
-          diamonds: user.diamonds,
-          tokens: getInitialTokensForMode(opts.subMode),
-          kills: 0,
-          autoPlay: false,
-          missedTurns: 0,
-        },
-      ],
-      turnIndex: 0,
-      diceValue: null,
-      isRolling: false,
-      isMoving: false,
-      hasRolled: false,
-      consecutiveSixes: 0,
-      turnDeadline: Date.now() + 14000,
-      winnerId: null,
-    };
+    const created = createRoomClientSide(user, opts);
 
-    if (type === 'FRIENDS' || type === 'TEAM_UP') {
-      await saveRoomToFirestore(created);
-    }
     setActiveModal(null);
     setActiveRoom(created);
-    setInWaitingLobby(created.status === 'WAITING' || created.status === 'MATCHMAKING');
+    const shouldWait = created.status === 'WAITING' || created.status === 'MATCHMAKING';
+    setInWaitingLobby(shouldWait);
+    if (!shouldWait) {
+      soundManager.stopBgm();
+    }
+
+    if (created.type === 'FRIENDS' || created.type === 'TEAM_UP') {
+      await saveRoomToFirestore(created);
+    }
   };
 
   // Join Private Room by Code (Friends -> Join: connects across 2 different Android phones via Firebase Firestore!)
@@ -697,16 +626,19 @@ export default function App() {
     if (!user) return { ok: false, error: 'User not loaded' };
     const cleanCode = code.trim();
 
-    // 1. First attempt joining directly in Firebase Firestore so any phone anywhere in the world can join by Room Code!
     const fsJoin = await joinRoomInFirestore(cleanCode, user, preferredColor);
     if (fsJoin.ok && fsJoin.room) {
-      // Sync the updated Firestore room into local backend too if available
-      fetch('/api/rooms/sync', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ room: fsJoin.room }),
-      }).catch(() => {});
-
+      if (fsJoin.room.entryAmount > 0 && user.coins >= fsJoin.room.entryAmount) {
+        setUser((prev) => {
+          const nextUser: UserProfile = {
+            ...prev,
+            coins: Math.max(0, prev.coins - fsJoin.room!.entryAmount),
+          };
+          persistLocalUserProfile(nextUser);
+          void saveUserToFirestore(nextUser);
+          return nextUser;
+        });
+      }
       soundManager.playPlayerJoin();
       setActiveModal(null);
       setActiveRoom(fsJoin.room);
@@ -716,38 +648,6 @@ export default function App() {
       return { ok: true };
     }
 
-    // 2. Fallback to local backend /api/rooms/join if not in Firestore yet
-    try {
-      const res = await fetch('/api/rooms/join', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userId: user.id,
-          code: cleanCode,
-          preferredColor,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok || data.error) {
-        soundManager.playInvalid();
-        return { ok: false, error: data.error || fsJoin.error || 'Invalid private room code!' };
-      }
-      if (data.user) {
-        setUser(data.user);
-      }
-      if (data.room) {
-        await saveRoomToFirestore(data.room);
-        soundManager.playPlayerJoin();
-        setActiveModal(null);
-        setActiveRoom(data.room);
-        setInWaitingLobby(
-          data.room.status === 'WAITING' || data.room.status === 'MATCHMAKING'
-        );
-        return { ok: true };
-      }
-    } catch (e) {
-      console.error('Join room error:', e);
-    }
     soundManager.playInvalid();
     return { ok: false, error: fsJoin.error || 'Invalid private room code!' };
   };
@@ -755,20 +655,38 @@ export default function App() {
   // Simulate Friend Joining Friends Room (or Invite Buddy)
   const handleSimulateFriendJoin = async () => {
     if (!activeRoom) return;
-    try {
-      const res = await fetch(`/api/rooms/${activeRoom.code}/simulate-friend`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-      });
-      const data = await res.json();
-      if (data.room) {
-        await saveRoomToFirestore(data.room);
-        soundManager.playPlayerJoin();
-        setActiveRoom(data.room);
-      }
-    } catch (e) {
-      console.error('Simulate friend join error:', e);
+    if (activeRoom.players.length >= activeRoom.maxPlayers) return;
+
+    const updated: GameRoom = JSON.parse(JSON.stringify(activeRoom));
+    const nextColor = assignNextPlayerColor(updated);
+    const friendNames = ['Vinod Kumar', 'Rahul Sharma', 'Amit Patel', 'Rohit Verma'];
+    const friendAvatars = [
+      '/assets/ludo/avatar_p4.png',
+      '/assets/ludo/avatar_p2.png',
+      '/assets/ludo/avatar_tyra.png',
+      '/assets/ludo/avatar_p5.png',
+    ];
+    const idx = updated.players.length - 1;
+    updated.players.push({
+      id: `bot_friend_${updated.players.length}_${updated.code}`,
+      name: friendNames[idx % friendNames.length],
+      avatar: friendAvatars[idx % friendAvatars.length],
+      color: nextColor,
+      isBot: true,
+      isConnected: true,
+      coins: 9200,
+      diamonds: 160,
+      tokens: getInitialTokensForMode(updated.gameMode),
+      kills: 0,
+      autoPlay: false,
+      missedTurns: 0,
+    });
+    updated.updatedAt = nextMonotonicTimestamp();
+
+    soundManager.playPlayerJoin();
+    setActiveRoom(updated);
+    if (updated.type === 'FRIENDS' || updated.type === 'TEAM_UP') {
+      await saveRoomToFirestore(updated);
     }
   };
 
@@ -778,66 +696,64 @@ export default function App() {
     matchedOpponent?: { name: string; avatar: string; coins: number; diamonds: number }
   ) => {
     if (!activeRoom) return;
-    try {
-      // Ensure local server has the latest activeRoom (including friends who joined via Firebase)
-      if (activeRoom.type === 'FRIENDS' || activeRoom.type === 'TEAM_UP') {
-        await fetch('/api/rooms/sync', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ room: activeRoom }),
-        }).catch(() => {});
-      }
 
-      const res = await fetch(`/api/rooms/${activeRoom.code}/start`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fillWithBots, matchedOpponent }),
-      });
-      const data = await res.json();
-      if (data.room) {
-        if (data.room.type === 'FRIENDS' || data.room.type === 'TEAM_UP') {
-          await saveRoomToFirestore(data.room);
-        }
-        setActiveRoom(data.room);
-        setInWaitingLobby(false);
-        soundManager.stopBgm();
-        return;
+    const startedRoom: GameRoom = JSON.parse(JSON.stringify(activeRoom));
+    startedRoom.status = 'PLAYING';
+    startedRoom.turnDeadline = Date.now() + 14000;
+
+    if (fillWithBots && startedRoom.players.length < startedRoom.maxPlayers) {
+      const botPresets = [
+        {
+          name: matchedOpponent?.name || 'Rahul Sharma',
+          avatar: matchedOpponent?.avatar || '/assets/ludo/avatar_p4.png',
+          coins: matchedOpponent?.coins || 8450,
+          diamonds: matchedOpponent?.diamonds || 150,
+        },
+        {
+          name: 'Priya Verma',
+          avatar: '/assets/ludo/avatar_tyra.png',
+          coins: 11200,
+          diamonds: 180,
+        },
+        {
+          name: 'Vikram Singh',
+          avatar: '/assets/ludo/avatar_p2.png',
+          coins: 7640,
+          diamonds: 120,
+        },
+      ];
+      let bIdx = 0;
+      while (startedRoom.players.length < startedRoom.maxPlayers) {
+        const nextColor =
+          startedRoom.players.length === 1
+            ? getOppositeColor(startedRoom.players[0].color)
+            : assignNextPlayerColor(startedRoom);
+        const preset = botPresets[bIdx % botPresets.length];
+        startedRoom.players.push({
+          id: `bot_opp_${bIdx + 1}_${startedRoom.code}`,
+          name: preset.name,
+          avatar: preset.avatar,
+          color: nextColor,
+          isBot: true,
+          isConnected: true,
+          coins: preset.coins,
+          diamonds: preset.diamonds,
+          tokens: getInitialTokensForMode(startedRoom.gameMode),
+          kills: 0,
+          autoPlay: false,
+          missedTurns: 0,
+        });
+        bIdx++;
       }
-    } catch (e) {
-      console.error('Start room backend error, starting via Firestore:', e);
     }
 
-    // Direct Firestore start fallback
-    const startedRoom: GameRoom = {
-      ...activeRoom,
-      status: 'PLAYING',
-      turnDeadline: Date.now() + 14000,
-    };
-    if (startedRoom.players.length < 2 && fillWithBots) {
-      startedRoom.players.push({
-        id: `bot_opp_${startedRoom.code}`,
-        name: matchedOpponent?.name || 'Rahul Sharma',
-        avatar: matchedOpponent?.avatar || '/assets/ludo/avatar_p4.png',
-        color: getOppositeColor(startedRoom.players[0].color),
-        isBot: true,
-        isConnected: true,
-        coins: matchedOpponent?.coins || 8450,
-        diamonds: matchedOpponent?.diamonds || 150,
-        tokens: getInitialTokensForMode(startedRoom.gameMode),
-        kills: 0,
-        autoPlay: false,
-        missedTurns: 0,
-      });
-    }
-    await saveRoomToFirestore(startedRoom);
+    startedRoom.updatedAt = nextMonotonicTimestamp();
     setActiveRoom(startedRoom);
     setInWaitingLobby(false);
     soundManager.stopBgm();
-  };
 
-  const sendWsAction = (payload: Record<string, unknown>) => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify(payload));
+    if (startedRoom.type === 'FRIENDS' || startedRoom.type === 'TEAM_UP') {
+      await saveRoomToFirestore(startedRoom);
     }
   };
 
@@ -888,11 +804,11 @@ export default function App() {
 
   return (
     <div
-      className="fixed inset-0 bg-[#02091c] flex items-center justify-center select-none overflow-hidden"
+      className="fixed inset-0 w-full h-[100dvh] bg-[#02091c] flex items-center justify-center select-none overflow-hidden"
       onClick={handleGlobalInteract}
     >
-      {/* Full edge-to-edge 100% screen fill on Android/Mobile phones; 9:20 frame on wide desktop screens */}
-      <div className="relative w-full h-full sm:w-auto sm:h-full sm:aspect-[9/20] max-w-full overflow-hidden shadow-[0_0_50px_rgba(0,0,0,0.95)] bg-[#061e5c]">
+      {/* Full edge-to-edge 100% screen fill on Android/Sketchware WebView phones; 9:20 frame on wide desktop screens */}
+      <div className="relative w-full h-full sm:w-auto sm:h-full sm:aspect-[9/20] max-w-full max-h-full overflow-hidden shadow-[0_0_50px_rgba(0,0,0,0.95)] bg-[#061e5c]">
         {/* 1. ACTIVE GAMEPLAY BOARD VIEW */}
         {activeRoom && !inWaitingLobby ? (
           <LudoBoardView
@@ -902,115 +818,72 @@ export default function App() {
               if (activeRoom.isRolling || activeRoom.isMoving || activeRoom.hasRolled) return;
               const forcedVal = forcedNextDiceRef.current || undefined;
               forcedNextDiceRef.current = null;
-
-              if (activeRoom.type === 'FRIENDS' || activeRoom.type === 'TEAM_UP') {
-                rollDiceInFirestore(activeRoom, user.id, forcedVal);
-                return;
-              }
-              if (wsRef.current?.readyState === WebSocket.OPEN) {
-                sendWsAction({
-                  type: 'game:roll',
-                  code: activeRoom.code,
-                  userId: user.id,
-                  forcedValue: forcedVal,
-                });
-              } else {
-                fetch(`/api/rooms/${activeRoom.code}/roll`, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ userId: user.id, forcedValue: forcedVal }),
-                })
-                  .then((r) => r.json())
-                  .then((d) => {
-                    if (d.room) setActiveRoom(d.room);
-                  })
-                  .catch(() => {});
-              }
+              const rollerId =
+                activeRoom.type === 'PASS_N_PLAY'
+                  ? activeRoom.players[activeRoom.turnIndex]?.id || user.id
+                  : user.id;
+              void rollDiceInFirestore(activeRoom, rollerId, forcedVal, setActiveRoom);
             }}
             onMoveToken={(tokenIndex) => {
-              if (activeRoom.type === 'FRIENDS' || activeRoom.type === 'TEAM_UP') {
-                moveTokenInFirestore(activeRoom, user.id, tokenIndex);
-                return;
-              }
-              if (wsRef.current?.readyState === WebSocket.OPEN) {
-                sendWsAction({
-                  type: 'game:move',
-                  code: activeRoom.code,
-                  userId: user.id,
-                  tokenIndex,
-                });
-              } else {
-                fetch(`/api/rooms/${activeRoom.code}/move`, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ userId: user.id, tokenIndex }),
-                })
-                  .then((r) => r.json())
-                  .then((d) => {
-                    if (d.room) setActiveRoom(d.room);
-                  })
-                  .catch(() => {});
-              }
+              const moverId =
+                activeRoom.type === 'PASS_N_PLAY'
+                  ? activeRoom.players[activeRoom.turnIndex]?.id || user.id
+                  : user.id;
+              void moveTokenInFirestore(activeRoom, moverId, tokenIndex, setActiveRoom);
             }}
             onToggleAuto={() => {
               soundManager.playClick();
-              if (activeRoom.type === 'FRIENDS' || activeRoom.type === 'TEAM_UP') {
-                const updated: GameRoom = JSON.parse(JSON.stringify(activeRoom));
-                const p = updated.players.find((pl) => pl.id === user.id);
-                if (p) {
-                  p.autoPlay = !p.autoPlay;
-                  saveRoomToFirestore(updated);
+              const updated: GameRoom = JSON.parse(JSON.stringify(activeRoom));
+              const p = updated.players.find((pl) => pl.id === user.id);
+              if (p) {
+                p.autoPlay = !p.autoPlay;
+                updated.updatedAt = nextMonotonicTimestamp();
+                setActiveRoom(updated);
+                if (updated.type === 'FRIENDS' || updated.type === 'TEAM_UP') {
+                  void saveRoomToFirestore(updated);
                 }
-                return;
               }
-              sendWsAction({
-                type: 'game:toggle-auto',
-                code: activeRoom.code,
-                userId: user.id,
-              });
             }}
             onSendChat={(text, isVoiceNote, voiceGender) => {
-              if (activeRoom.type === 'FRIENDS' || activeRoom.type === 'TEAM_UP') {
-                const updated: GameRoom = JSON.parse(JSON.stringify(activeRoom));
-                const p = updated.players.find((pl) => pl.id === user.id);
-                if (p) {
-                  p.lastChat = {
-                    text: String(text || '').slice(0, 60),
-                    timestamp: Date.now(),
-                    isVoice: Boolean(isVoiceNote),
-                    gender: voiceGender || 'female',
-                  };
-                  updated.lastEvent = {
-                    type: 'CHAT',
-                    playerId: p.id,
-                    details: p.lastChat.text,
-                    timestamp: Date.now(),
-                  };
-                  saveRoomToFirestore(updated);
+              const updated: GameRoom = JSON.parse(JSON.stringify(activeRoom));
+              const p = updated.players.find((pl) => pl.id === user.id) || updated.players[0];
+              if (p) {
+                p.lastChat = {
+                  text: String(text || '').slice(0, 60),
+                  timestamp: Date.now(),
+                  isVoice: Boolean(isVoiceNote),
+                  gender: voiceGender || 'female',
+                };
+                updated.lastEvent = {
+                  type: 'CHAT',
+                  playerId: p.id,
+                  details: p.lastChat.text,
+                  timestamp: Date.now(),
+                };
+                updated.updatedAt = nextMonotonicTimestamp();
+                setActiveRoom(updated);
+                if (updated.type === 'FRIENDS' || updated.type === 'TEAM_UP') {
+                  void saveRoomToFirestore(updated);
                 }
-                return;
               }
-              sendWsAction({
-                type: 'game:chat',
-                code: activeRoom.code,
-                userId: user.id,
-                text,
-                isVoiceNote,
-                voiceGender,
-              });
             }}
             onQuitGame={() => {
               soundManager.playClick();
               const quittingPlayingMatch = activeRoom.status === 'PLAYING';
               if (quittingPlayingMatch) {
-                setUser((prev) => ({
-                  ...prev,
-                  stats: {
-                    ...prev.stats,
-                    gamesLost: prev.stats.gamesLost + 1,
-                    winStreak: 0,
-                  },
-                }));
+                setUser((prev) => {
+                  const nextUser: UserProfile = {
+                    ...prev,
+                    stats: {
+                      ...prev.stats,
+                      gamesLost: prev.stats.gamesLost + 1,
+                      winStreak: 0,
+                    },
+                  };
+                  persistLocalUserProfile(nextUser);
+                  void saveUserToFirestore(nextUser);
+                  return nextUser;
+                });
                 if (activeRoom.type === 'FRIENDS' || activeRoom.type === 'TEAM_UP') {
                   const other = activeRoom.players.find((pl) => pl.id !== user.id);
                   if (other) {
@@ -1018,21 +891,12 @@ export default function App() {
                       ...activeRoom,
                       status: 'FINISHED',
                       winnerId: other.id,
+                      updatedAt: nextMonotonicTimestamp(),
                     };
-                    saveRoomToFirestore(finishedRoom);
+                    void saveRoomToFirestore(finishedRoom);
                   }
                 }
               }
-              fetch(`/api/rooms/${activeRoom.code}/quit`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ userId: user.id }),
-              })
-                .then((r) => r.json())
-                .then((d) => {
-                  if (d.user) setUser(d.user);
-                })
-                .catch(() => {});
               setActiveRoom(null);
               setInWaitingLobby(false);
               soundManager.startBgm();

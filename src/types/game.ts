@@ -116,4 +116,5 @@ export interface GameRoom {
     timestamp: number;
   };
   forcedNextDice?: Record<string, number>;
+  updatedAt?: number;
 }
